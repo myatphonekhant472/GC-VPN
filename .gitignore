@@ -1,0 +1,8 @@
+*.db
+.env
+upstream-hiddify/
+__pycache__/
+*.keystore
+*.jks
+key.properties
+fork/

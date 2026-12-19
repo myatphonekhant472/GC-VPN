@@ -3,7 +3,7 @@
 // Shown on first launch (replaces the upstream intro route). The customer can
 // enter an activation code or paste a VLESS/Outline key directly. Either
 // config is handed to Hiddify's existing profile importer, then home opens.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';

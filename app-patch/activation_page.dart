@@ -6,7 +6,7 @@
 // 2. paste a VLESS (vless://) or Outline (ss://) key directly.
 //
 // Both paths hand the config to Hiddify's existing profile importer.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'activation_client.dart';
 
@@ -134,9 +134,12 @@ class _ActivationPageState extends State<ActivationPage> {
               onSubmitted: (_) => _submitCode(),
             ),
             const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _submitCode,
-              child: _busyOrText('Activate'),
+            SizedBox(
+              height: 52,
+              child: FilledButton(
+                onPressed: _busy ? null : _submitCode,
+                child: _busyOrText('Activate'),
+              ),
             ),
             const SizedBox(height: 32),
             const Row(
@@ -174,9 +177,12 @@ class _ActivationPageState extends State<ActivationPage> {
               ),
             ),
             const SizedBox(height: 16),
-            OutlinedButton(
-              onPressed: _busy ? null : _submitKey,
-              child: _busyOrText('Key ထည့်မယ်'),
+            SizedBox(
+              height: 52,
+              child: OutlinedButton(
+                onPressed: _busy ? null : _submitKey,
+                child: _busyOrText('Key ထည့်မယ်'),
+              ),
             ),
           ],
         ),

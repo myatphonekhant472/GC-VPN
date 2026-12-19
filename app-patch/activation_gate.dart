@@ -1,8 +1,8 @@
 // GC VPN activation gate — original code for the GC VPN fork.
 // Drop into the fork at: lib/features/activation/activation_gate.dart
-// Shown on first launch (replaces the upstream intro route): the customer
-// enters an activation code, the fetched config is handed to Hiddify's
-// existing profile importer (parses vless:// and ss://), then home opens.
+// Shown on first launch (replaces the upstream intro route). The customer can
+// enter an activation code or paste a VLESS/Outline key directly. Either
+// config is handed to Hiddify's existing profile importer, then home opens.
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
@@ -44,16 +44,35 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
       await prefs.setString('gc_device_id', deviceId);
     }
     if (!mounted) return;
-    setState(() => _client = ActivationClient(baseUrl: gcActivateUrl, deviceId: deviceId!));
+    setState(
+      () => _client = ActivationClient(baseUrl: gcActivateUrl, deviceId: deviceId!),
+    );
   }
 
-  Future<void> _onActivated(ActivationResult result) async {
+  Future<bool> _importAndOpen(String config) async {
+    await ref.read(addProfileNotifierProvider.notifier).addClipboard(config);
+    if (ref.read(addProfileNotifierProvider).hasError) return false;
+    await ref.read(Preferences.introCompleted.notifier).update(true);
+    if (mounted) context.go('/home');
+    return true;
+  }
+
+  Future<bool> _onActivated(ActivationResult result) async {
+    final imported = await _importAndOpen(result.config);
+    if (!imported) return false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('gc_plan', result.plan);
     await prefs.setInt('gc_expires_at', result.expiresAt.millisecondsSinceEpoch);
-    await ref.read(addProfileNotifierProvider.notifier).addClipboard(result.config);
-    await ref.read(Preferences.introCompleted.notifier).update(true);
-    if (mounted) context.go('/home');
+    return true;
+  }
+
+  Future<bool> _onKeySubmitted(String key) async {
+    final imported = await _importAndOpen(key);
+    if (!imported) return false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('gc_plan', 'VPN Key');
+    await prefs.remove('gc_expires_at');
+    return true;
   }
 
   @override
@@ -62,6 +81,10 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     if (client == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    return ActivationPage(client: client, onActivated: _onActivated);
+    return ActivationPage(
+      client: client,
+      onActivated: _onActivated,
+      onKeySubmitted: _onKeySubmitted,
+    );
   }
 }

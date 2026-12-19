@@ -1,15 +1,11 @@
-// GC VPN activation screen — original code for the GC VPN fork.
+// GC VPN first-launch screen — original code for the GC VPN fork.
 // Drop into the fork at: lib/features/activation/activation_page.dart
 //
-// Integration (one line in the fork): when activation succeeds, hand the
-// fetched config to Hiddify's existing profile importer, which already
-// parses vless:// and ss:// (Outline) links:
+// Customers can either:
+// 1. enter a GC activation code, which fetches their config from the backend; or
+// 2. paste a VLESS (vless://) or Outline (ss://) key directly.
 //
-//   onActivated: (result) =>
-//       ref.read(addProfileNotifierProvider.notifier).addClipboard(result.config)
-//
-// (addClipboard is defined in lib/features/profile/notifier/profile_notifier.dart
-//  in upstream commit 397221b5ced7571f168b0337a879d485fcc1009b.)
+// Both paths hand the config to Hiddify's existing profile importer.
 import 'package:flutter/material.dart';
 
 import 'activation_client.dart';
@@ -19,19 +15,23 @@ class ActivationPage extends StatefulWidget {
     super.key,
     required this.client,
     required this.onActivated,
+    required this.onKeySubmitted,
   });
 
   final ActivationClient client;
-  final void Function(ActivationResult result) onActivated;
+  final Future<bool> Function(ActivationResult result) onActivated;
+  final Future<bool> Function(String key) onKeySubmitted;
 
   @override
   State<ActivationPage> createState() => _ActivationPageState();
 }
 
 class _ActivationPageState extends State<ActivationPage> {
-  final _controller = TextEditingController();
+  final _codeController = TextEditingController();
+  final _keyController = TextEditingController();
   bool _busy = false;
-  String? _error;
+  String? _codeError;
+  String? _keyError;
 
   static const _messages = {
     'invalid_code': 'Code မှားနေပါတယ်။ ပြန်စစ်ပြီး ထည့်ပါ။',
@@ -41,35 +41,76 @@ class _ActivationPageState extends State<ActivationPage> {
     'network': 'Internet ချိတ်ဆက်မှု မရပါ။ ပြန်ကြိုးစားပါ။',
   };
 
-  Future<void> _submit() async {
-    final code = _controller.text.trim();
+  @override
+  void dispose() {
+    _codeController.dispose();
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitCode() async {
+    final code = _codeController.text.trim();
     if (code.isEmpty || _busy) return;
     setState(() {
       _busy = true;
-      _error = null;
+      _codeError = null;
     });
     try {
       final result = await widget.client.activate(code);
       if (!mounted) return;
-      widget.onActivated(result);
+      final imported = await widget.onActivated(result);
+      if (!mounted) return;
+      if (!imported) {
+        setState(() => _codeError = 'Config ထည့်လို့မရပါ။ GC IT Solutions ကို ဆက်သွယ်ပါ။');
+      }
     } on ActivationException catch (e) {
       if (!mounted) return;
-      setState(() => _error = _messages[e.code] ?? _messages['network']);
+      setState(() => _codeError = _messages[e.code] ?? _messages['network']);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _submitKey() async {
+    final key = _keyController.text.trim();
+    if (key.isEmpty || _busy) return;
+    if (!key.startsWith('vless://') && !key.startsWith('ss://')) {
+      setState(() => _keyError = 'VLESS သို့မဟုတ် Outline key အမှန် ထည့်ပါ။');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _keyError = null;
+    });
+    try {
+      final imported = await widget.onKeySubmitted(key);
+      if (!mounted) return;
+      if (!imported) {
+        setState(() => _keyError = 'Key မှားနေပါတယ်။ ပြန်စစ်ပြီး ထည့်ပါ။');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _busyOrText(String text) {
+    if (!_busy) return Text(text);
+    return const SizedBox(
+      height: 20,
+      width: 20,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('GC VPN')),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
           children: [
+            const SizedBox(height: 24),
             const Text(
               'Activation Code ထည့်ပါ',
               textAlign: TextAlign.center,
@@ -82,26 +123,60 @@ class _ActivationPageState extends State<ActivationPage> {
             ),
             const SizedBox(height: 24),
             TextField(
-              controller: _controller,
+              controller: _codeController,
               textCapitalization: TextCapitalization.characters,
               autocorrect: false,
               decoration: InputDecoration(
                 hintText: 'GC-XXXX-XXXX',
                 border: const OutlineInputBorder(),
-                errorText: _error,
+                errorText: _codeError,
               ),
-              onSubmitted: (_) => _submit(),
+              onSubmitted: (_) => _submitCode(),
             ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _busy ? null : _submit,
-              child: _busy
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Activate'),
+              onPressed: _busy ? null : _submitCode,
+              child: _busyOrText('Activate'),
+            ),
+            const SizedBox(height: 32),
+            const Row(
+              children: [
+                Expanded(child: Divider()),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: Text('သို့မဟုတ်'),
+                ),
+                Expanded(child: Divider()),
+              ],
+            ),
+            const SizedBox(height: 32),
+            const Text(
+              'VPN Key တိုက်ရိုက်ထည့်ပါ',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'VLESS သို့မဟုတ် Outline key ကို paste လုပ်ပါ။',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            TextField(
+              controller: _keyController,
+              autocorrect: false,
+              enableSuggestions: false,
+              minLines: 3,
+              maxLines: 5,
+              decoration: InputDecoration(
+                hintText: 'vless://... သို့မဟုတ် ss://...',
+                border: const OutlineInputBorder(),
+                errorText: _keyError,
+              ),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton(
+              onPressed: _busy ? null : _submitKey,
+              child: _busyOrText('Key ထည့်မယ်'),
             ),
           ],
         ),

@@ -1,10 +1,9 @@
 # GC VPN
 
-Myat's Android VPN app for GC IT Solutions customers. Customers do **not**
-receive a raw VPN key. They install one GC VPN APK and enter a short
-activation code (e.g. `GC-7K4P-9X2M`); the app fetches that customer's
-Singapore VLESS+Reality or Outline (ss://) config from the activation
-backend and connects.
+Myat's Android VPN app for GC IT Solutions customers. Customers install one
+GC VPN APK and can either enter a short activation code (e.g. `GC-7K4P-9X2M`),
+which fetches their Singapore VLESS+Reality or Outline (ss://) config from
+the activation backend, or paste a VLESS/Outline key directly.
 
 ## Status (2026-12-20)
 

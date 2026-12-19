@@ -1,0 +1,119 @@
+#!/bin/sh
+set -eu
+umask 077
+
+BASE_DIR="/overlay/gc-activation"
+APP_DIR="$BASE_DIR/app"
+DATA_DIR="$BASE_DIR/data"
+BACKUP_DIR="$BASE_DIR/backups"
+ENV_FILE="$BASE_DIR/gc-activation.env"
+RAW_BASE="${GC_RAW_BASE:-https://raw.githubusercontent.com/myatphonekhant472/GC-VPN/main/backend}"
+
+command -v docker >/dev/null 2>&1 || {
+    echo 'Docker is not installed or not in PATH.' >&2
+    exit 1
+}
+
+download() {
+    url="$1"
+    destination="$2"
+    temporary="$destination.tmp.$$"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$url" -o "$temporary"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$temporary" "$url"
+    else
+        echo 'curl or wget is required.' >&2
+        exit 1
+    fi
+    mv "$temporary" "$destination"
+}
+
+mkdir -p "$APP_DIR" "$DATA_DIR" "$BACKUP_DIR"
+chmod 700 "$BASE_DIR" "$APP_DIR"
+chown 10001:10001 "$DATA_DIR" "$BACKUP_DIR"
+chmod 700 "$DATA_DIR" "$BACKUP_DIR"
+
+download "$RAW_BASE/gc_activation.py" "$APP_DIR/gc_activation.py"
+download "$RAW_BASE/Dockerfile" "$APP_DIR/Dockerfile"
+download "$RAW_BASE/gc-admin.sh" "$BASE_DIR/gc-admin.sh"
+chmod 600 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"
+chmod 700 "$BASE_DIR/gc-admin.sh"
+
+if [ ! -s "$ENV_FILE" ]; then
+    pepper="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    [ "${#pepper}" -eq 64 ] || {
+        echo 'Could not generate the activation pepper.' >&2
+        exit 1
+    }
+    printf 'GC_CODE_PEPPER=%s\n' "$pepper" > "$ENV_FILE"
+    unset pepper
+    echo 'Generated a new activation pepper (not displayed).'
+else
+    echo 'Keeping the existing activation pepper.'
+fi
+chmod 600 "$ENV_FILE"
+
+docker build -t gc-activation:local "$APP_DIR"
+
+if docker container inspect gc-activation >/dev/null 2>&1; then
+    docker rm -f gc-activation >/dev/null
+fi
+
+docker run -d \
+    --name gc-activation \
+    --restart unless-stopped \
+    --memory 128m \
+    --cpus 0.5 \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --user 10001:10001 \
+    --env-file "$ENV_FILE" \
+    -e GC_DB_PATH=/data/gc_vpn.db \
+    -e GC_TRUST_CF_CONNECTING_IP=1 \
+    -p 127.0.0.1:8787:8787 \
+    -v "$DATA_DIR:/data" \
+    -v "$BACKUP_DIR:/backups" \
+    gc-activation:local >/dev/null
+
+cp "$BASE_DIR/gc-admin.sh" /usr/local/bin/gc-admin
+chmod 700 /usr/local/bin/gc-admin
+
+healthy=0
+attempt=1
+while [ "$attempt" -le 30 ]; do
+    if command -v curl >/dev/null 2>&1; then
+        response="$(curl -fsS http://127.0.0.1:8787/healthz 2>/dev/null || true)"
+    else
+        response="$(wget -qO- http://127.0.0.1:8787/healthz 2>/dev/null || true)"
+    fi
+    case "$response" in
+        *'"ok": true'*|*'"ok":true'*)
+            healthy=1
+            break
+            ;;
+    esac
+    sleep 1
+    attempt=$((attempt + 1))
+done
+
+if [ "$healthy" -ne 1 ]; then
+    echo 'GC activation backend did not become healthy.' >&2
+    docker logs --tail 50 gc-activation >&2 || true
+    exit 1
+fi
+
+cat <<'EOF'
+GC activation backend is healthy on 127.0.0.1:8787.
+
+Next, add this public hostname to the existing Cloudflare Tunnel:
+  activate.gcworld.me -> http://localhost:8787
+
+Admin command:
+  gc-admin list
+
+Back up both the database backup and /overlay/gc-activation/gc-activation.env
+off the Acer. Losing the pepper makes existing codes/configs unusable.
+EOF

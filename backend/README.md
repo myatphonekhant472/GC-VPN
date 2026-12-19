@@ -1,44 +1,85 @@
 # GC VPN activation backend
 
-Python 3 stdlib only — no pip installs. Codes are stored as HMAC-SHA256
-hashes (peppered); customer configs are stored in SQLite (file mode 0600),
-so run it behind HTTPS on an encrypted volume in production.
+Python 3 standard library only. Activation codes are stored as peppered
+HMAC-SHA256 hashes. Customer VPN configs are encrypted before storage with
+keys derived from the same pepper, and the SQLite database is mode `0600`.
+The API must only be exposed through HTTPS.
 
-## Setup
+## Acer deployment
+
+Run this on the Acer as root:
 
 ```sh
-export GC_CODE_PEPPER="$(openssl rand -hex 32)"   # store in Vaultwarden
-export GC_DB_PATH=/var/lib/gc-vpn/gc_vpn.db        # optional
+wget -O /tmp/deploy-gc-activation.sh \
+  https://raw.githubusercontent.com/myatphonekhant472/GC-VPN/main/backend/deploy-acer.sh
+sh /tmp/deploy-gc-activation.sh
 ```
 
-## Admin (Myat only, on the server)
+The script:
+
+- installs files under `/overlay/gc-activation`;
+- generates `/overlay/gc-activation/gc-activation.env` only if it is absent,
+  without printing the pepper;
+- builds and runs the `gc-activation` Docker container;
+- binds it only to `127.0.0.1:8787`;
+- enables restart unless stopped and verifies `/healthz`;
+- installs the `gc-admin` command.
+
+Then add this public hostname to the existing Cloudflare Tunnel:
+
+```text
+activate.gcworld.me -> http://localhost:8787
+```
+
+Do not expose port 8787 directly to the LAN or internet.
+
+## Admin
+
+Create a code. The VPN key prompt hides terminal echo and the key is passed
+through stdin, so it does not enter shell history:
 
 ```sh
-# 1. Create the customer's key in your panel, save it to a temp file.
-# 2. Create their activation code:
-python3 gc_activation.py create --customer "Customer Name" \
-  --protocol vless --config-file /tmp/key.txt \
-  --days 30 --devices 1 --plan Basic
-# -> prints e.g. GC-7K4P-9X2M ; send that code to the customer, delete /tmp/key.txt
+gc-admin create "Customer Name" vless 30 1 Basic
+gc-admin create "Customer Name" outline 30 3 Standard
+```
 
-python3 gc_activation.py list
-python3 gc_activation.py extend --customer "Customer Name" --days 30
-python3 gc_activation.py revoke --customer "Customer Name"
+Other commands:
+
+```sh
+gc-admin list
+gc-admin extend "Customer Name" 30
+gc-admin revoke "Customer Name"
+gc-admin reset-devices "Customer Name"
+gc-admin backup
 ```
 
 Plans map to device limits: Basic 1, Standard 3, Family 5.
 
-## Serve
+Back up the database backup and `gc-activation.env` together off the Acer.
+Losing the pepper makes existing activation codes and encrypted configs
+unusable. Treat both files as secrets and do not send them in chat.
 
-```sh
-python3 gc_activation.py serve --host 127.0.0.1 --port 8787
-# Put Caddy / Cloudflare Tunnel in front: https://activate.gcworld.me
+## API
+
+```text
+POST /v1/activate {"code": "GC-XXXX-XXXX", "device_id": "..."}
+-> 200 {"config", "protocol", "plan", "expires_at"}
+-> 403/404 {"error": "invalid_code|expired|revoked|device_limit"}
+GET /healthz
 ```
 
-API: `POST /v1/activate {"code": "GC-XXXX-XXXX", "device_id": "..."}`
-→ `200 {"config", "protocol", "plan", "expires_at"}` or
-`403/404 {"error": "invalid_code|expired|revoked|device_limit"}`.
-Rate limited to 20 attempts / 10 min / IP. `GET /healthz` for monitoring.
+Activation attempts are rate-limited to 20 per 10 minutes per client IP.
+When `GC_TRUST_CF_CONNECTING_IP=1`, the client IP is taken from
+`CF-Connecting-IP` only if the immediate peer is loopback, as it is for
+Cloudflare Tunnel.
+
+## Manual run
+
+```sh
+export GC_CODE_PEPPER="$(openssl rand -hex 32)"   # store in Vaultwarden
+export GC_DB_PATH=/var/lib/gc-vpn/gc_vpn.db
+python3 gc_activation.py serve --host 127.0.0.1 --port 8787
+```
 
 ## Tests
 

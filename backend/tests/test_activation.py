@@ -31,6 +31,15 @@ class ActivationTest(unittest.TestCase):
         conn.close()
         self.assertNotIn(g.normalize(code), [r["code_hash"] for r in rows])
 
+    def test_config_encrypted_at_rest(self):
+        g.create_code("Encrypted", "vless", DUMMY_VLESS, 30, 1, "Basic")
+        conn = g.connect()
+        stored = conn.execute(
+            "SELECT config FROM codes WHERE customer='Encrypted'").fetchone()["config"]
+        conn.close()
+        self.assertTrue(stored.startswith("enc:v1:"))
+        self.assertNotIn(DUMMY_VLESS, stored)
+
     def test_device_limit(self):
         code = g.create_code("One Device", "vless", DUMMY_VLESS, 30, 1, "Basic")
         self.assertEqual(g.activate(code, "phone-a")[0], 200)

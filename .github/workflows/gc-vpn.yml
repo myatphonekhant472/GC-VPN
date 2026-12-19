@@ -1,0 +1,113 @@
+name: Build GC VPN APK
+
+# Builds the GC VPN Android APK in CI:
+#   1. checks out this repo (patch + backend + assets)
+#   2. checks out pinned upstream hiddify/hiddify-app into fork/
+#   3. applies scripts/apply_gc_vpn_patch.py (rebrand + activation)
+#   4. builds a release APK and uploads it as a workflow artifact
+#
+# Optional signing secrets (Settings -> Secrets and variables -> Actions):
+#   GC_KEYSTORE_BASE64   base64 of the release keystore (.jks)
+#   GC_KEYSTORE_PASSWORD, GC_KEY_PASSWORD, GC_KEY_ALIAS
+# Without them the APK is debug-signed: fine for testing on Myat's phone,
+# NOT for customers (updates would break when signing changes).
+
+on:
+  workflow_dispatch:
+    inputs:
+      activate_url:
+        description: "Activation backend URL baked into the app"
+        required: true
+        default: "https://activate.gcworld.me"
+      version:
+        description: "GC VPN version (name+code)"
+        required: true
+        default: "0.1.0+1"
+  push:
+    tags:
+      - "v*"
+
+env:
+  UPSTREAM_REPO: hiddify/hiddify-app
+  # Pinned upstream commit verified 2026-12-20 (v6.1.0+60100, GPL-3.0).
+  UPSTREAM_REF: 397221b5ced7571f168b0337a879d485fcc1009b
+  FLUTTER_VERSION: 3.50.3
+  ACTIVATE_URL: ${{ inputs.activate_url || 'https://activate.gcworld.me' }}
+  GC_VERSION: ${{ inputs.version || '0.1.0+1' }}
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out GC VPN repo
+        uses: actions/checkout@v4
+
+      - name: Check out pinned upstream Hiddify
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: fork
+          submodules: recursive
+
+      - name: Apply GC VPN patch
+        run: python3 scripts/apply_gc_vpn_patch.py fork --version "$GC_VERSION"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Configure release signing (if secrets are set)
+        env:
+          GC_KEYSTORE_BASE64: ${{ secrets.GC_KEYSTORE_BASE64 }}
+          GC_KEYSTORE_PASSWORD: ${{ secrets.GC_KEYSTORE_PASSWORD }}
+          GC_KEY_PASSWORD: ${{ secrets.GC_KEY_PASSWORD }}
+          GC_KEY_ALIAS: ${{ secrets.GC_KEY_ALIAS }}
+        run: |
+          if [ -n "$GC_KEYSTORE_BASE64" ]; then
+            echo "$GC_KEYSTORE_BASE64" | base64 -d > fork/android/gc-vpn-release.jks
+            cat > fork/android/key.properties <<EOF
+          storePassword=$GC_KEYSTORE_PASSWORD
+          keyPassword=$GC_KEY_PASSWORD
+          keyAlias=$GC_KEY_ALIAS
+          storeFile=gc-vpn-release.jks
+          EOF
+            echo "Release signing configured."
+          else
+            echo "::warning::No GC_KEYSTORE_BASE64 secret - APK will be debug-signed (test only)."
+          fi
+
+      - name: Prepare (pub get, codegen, core libs)
+        working-directory: fork
+        run: make android-prepare CHANNEL=prod
+
+      - name: Build release APK
+        working-directory: fork
+        run: |
+          flutter build apk --release \
+            --target lib/main_prod.dart \
+            --target-platform android-arm,android-arm64,android-x64 \
+            --dart-define=GC_ACTIVATE_URL="$ACTIVATE_URL"
+          ls -lh build/app/outputs/flutter-apk/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gc-vpn-apk-${{ env.GC_VERSION }}
+          path: fork/build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 30

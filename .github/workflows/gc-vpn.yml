@@ -48,7 +48,11 @@ jobs:
           repository: ${{ env.UPSTREAM_REPO }}
           ref: ${{ env.UPSTREAM_REF }}
           path: fork
-          submodules: recursive
+          submodules: false
+      - name: Fetch Hiddify core over HTTPS
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git -C fork submodule update --init --recursive
 
       - name: Apply GC VPN patch
         run: python3 scripts/apply_gc_vpn_patch.py fork --version "$GC_VERSION"

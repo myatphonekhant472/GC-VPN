@@ -98,6 +98,59 @@ def main() -> None:
         text = re.sub(r"#[0-9A-Fa-f]{6,8}", "#0B1220", text, count=1)
         bg.write_text(text, encoding="utf-8")
 
+    # 4b. Splash screens: replace every Hiddify splash surface, not just the
+    # launcher icon. Android 12+ uses android12splash.xml; older Android and
+    # the pre-Flutter window use splash.png through splash_window.xml.
+    splash_dir = res / "drawable-xxxhdpi"
+    splash_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(icon, splash_dir / "splash.png")
+    (res / "drawable/android12splash.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<bitmap xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:gravity="center"\n'
+        '    android:src="@drawable/splash" />\n',
+        encoding="utf-8",
+    )
+    for colors in (res / "values/colors.xml", res / "values-night/colors.xml"):
+        if colors.is_file():
+            text = colors.read_text(encoding="utf-8")
+            text = re.sub(
+                r'(<color name="splash_background">)#[0-9A-Fa-f]{6,8}(</color>)',
+                r"\g<1>#0B1220\g<2>",
+                text,
+            )
+            colors.write_text(text, encoding="utf-8")
+
+    # In-app logo (native splash precache, home title, about/intro pages).
+    gc_logo = ROOT / "assets/gc-logo.svg"
+    if not gc_logo.is_file():
+        fail(f"missing {gc_logo}")
+    shutil.copyfile(gc_logo, fork / "assets/images/logo.svg")
+
+    # 4c. App identity and update source. Without this, Constants.appName is
+    # still Hiddify and the updater checks/downloads Hiddify releases, which
+    # would replace GC VPN with the upstream app.
+    constants = fork / "lib/core/model/constants.dart"
+    for old, new in (
+        ('static const appName = "Hiddify";',
+         f'static const appName = "{APP_NAME}";'),
+        ('static const githubUrl = "https://github.com/hiddify/hiddify-next";',
+         'static const githubUrl = "https://github.com/myatphonekhant472/GC-VPN";'),
+        ('static const githubReleasesApiUrl = "https://api.github.com/repos/hiddify/hiddify-app/releases";',
+         'static const githubReleasesApiUrl = "https://api.github.com/repos/myatphonekhant472/GC-VPN/releases";'),
+        ('static const githubLatestReleaseUrl = "https://github.com/hiddify/hiddify-app/releases/latest";',
+         'static const githubLatestReleaseUrl = "https://github.com/myatphonekhant472/GC-VPN/releases/latest";'),
+        ('static const telegramChannelUrl = "https://t.me/hiddify";',
+         'static const telegramChannelUrl = "https://t.me/Arcade2028";'),
+        ('static const telegramChannelHandle = "@hiddify";',
+         'static const telegramChannelHandle = "@Arcade2028";'),
+        ('static const telegramChannelAppUrl = "tg://resolve?domain=hiddify";',
+         'static const telegramChannelAppUrl = "tg://resolve?domain=Arcade2028";'),
+        ('static const bugReportGithubIssueUrl = "https://github.com/hiddify/hiddify-app/issues/new";',
+         'static const bugReportGithubIssueUrl = "https://github.com/myatphonekhant472/GC-VPN/issues/new";'),
+    ):
+        replace(constants, old, new)
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

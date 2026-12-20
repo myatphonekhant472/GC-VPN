@@ -362,11 +362,6 @@ def main() -> None:
         path = fork / rel
         text = path.read_text(encoding="utf-8")
         text = re.sub(
-            r"ProxyTypeLabel\([^)]*\)",
-            "const SizedBox.shrink()",
-            text,
-        )
-        text = re.sub(
             r"ProxyTypeLabel\(\s*proxy\.typeWithoutStatus,.*?style: faded \? TextStyle\(color: theme\.colorScheme\.onSurfaceVariant\.withValues\(alpha: _fadedAlpha\)\) : null,\s*\)",
             "const SizedBox.shrink()",
             text,
@@ -377,6 +372,11 @@ def main() -> None:
             "const SizedBox.shrink()",
             text,
             flags=re.S,
+        )
+        text = re.sub(
+            r"ProxyTypeLabel\([^)]*\)",
+            "const SizedBox.shrink()",
+            text,
         )
         text = text.replace(
             "onLongPress: () async => await ref.read(dialogNotifierProvider.notifier).showProxyInfo(outboundInfo: proxy),",

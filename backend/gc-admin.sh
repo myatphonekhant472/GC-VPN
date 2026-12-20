@@ -21,12 +21,12 @@ case "$command_name" in
         [ "$#" -eq 6 ] || { usage >&2; exit 2; }
         customer="$2"; protocol="$3"; days="$4"; devices="$5"; plan="$6"
         printf 'Paste the customer VPN key, then press Enter: ' >&2
-        if [ -t 0 ]; then
+        if [ -t 0 ] && command -v stty >/dev/null 2>&1; then
             stty -echo
             trap 'stty echo' EXIT INT TERM
         fi
         IFS= read -r key
-        if [ -t 0 ]; then
+        if [ -t 0 ] && command -v stty >/dev/null 2>&1; then
             stty echo
             trap - EXIT INT TERM
             printf '\n' >&2

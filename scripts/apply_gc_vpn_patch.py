@@ -221,6 +221,52 @@ def main() -> None:
     if n == 1:
         painter.write_text(updated, encoding="utf-8")
 
+    # 4e. Exact GC logo artwork in-app. The painter above is only a fallback;
+    # header/about/intro and the connect button use the supplied PNG itself.
+    shutil.copyfile(icon, fork / "assets/images/gc-logo.png")
+    pubspec = fork / "pubspec.yaml"
+    text = pubspec.read_text(encoding="utf-8")
+    if "assets/images/gc-logo.png" not in text:
+        text = text.replace(
+            "    - assets/images/logo.svg\n",
+            "    - assets/images/logo.svg\n    - assets/images/gc-logo.png\n",
+            1,
+        )
+        pubspec.write_text(text, encoding="utf-8")
+    for rel, old, new in (
+        (
+            "lib/features/home/widget/home_page.dart",
+            "Assets.images.logo.svg(width: 24, height: 24)",
+            "ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.asset('assets/images/gc-logo.png', width: 24, height: 24))",
+        ),
+        (
+            "lib/features/about/widget/about_page.dart",
+            "Assets.images.logo.svg(width: 64, height: 64)",
+            "ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/images/gc-logo.png', width: 64, height: 64))",
+        ),
+        (
+            "lib/features/intro/widget/intro_page.dart",
+            "return Assets.images.logo.svg(width: size, height: size);",
+            "return ClipRRect(borderRadius: BorderRadius.circular(size * .22), child: Image.asset('assets/images/gc-logo.png', width: size, height: size));",
+        ),
+        (
+            "lib/features/home/widget/connection_button.dart",
+            "drawLogo: !useImage,",
+            "drawLogo: false,",
+        ),
+        (
+            "lib/features/home/widget/connection_button.dart",
+            "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : null,",
+            "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : Padding(padding: const EdgeInsets.all(14), child: ClipOval(child: Image.asset('assets/images/gc-logo.png', fit: BoxFit.cover))),",
+        ),
+    ):
+        path = fork / rel
+        text = path.read_text(encoding="utf-8")
+        if old in text:
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        elif new not in text:
+            fail(f"logo anchor not found in {rel}")
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

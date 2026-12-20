@@ -19,21 +19,33 @@ The script:
 
 - installs files under `/overlay/gc-activation`;
 - generates `/overlay/gc-activation/gc-activation.env` only if it is absent,
-  without printing the pepper;
+  without printing the pepper, and appends a `GC_ADMIN_TOKEN` to it if one
+  is not already there (also never printed);
 - builds and runs the `gc-activation` Docker container;
-- binds it only to `127.0.0.1:8787`;
+- binds it to `192.168.1.101:8787` (cloudflared on the Acer cannot
+  reach `127.0.0.1:8787`; do not port-forward 8787 from the router);
 - enables restart unless stopped and verifies `/healthz`;
 - installs the `gc-admin` command.
 
 Then add this public hostname to the existing Cloudflare Tunnel:
 
 ```text
-activate.gcworld.me -> http://localhost:8787
+activate.gcworld.me -> http://192.168.1.101:8787
 ```
 
-Do not expose port 8787 directly to the LAN or internet.
+## Admin web page
 
-## Admin
+Open `https://activate.gcworld.me/admin` on the phone and log in with the
+admin token. View the token yourself on the Acer (never send it in chat):
+
+```sh
+grep GC_ADMIN_TOKEN /overlay/gc-activation/gc-activation.env
+```
+
+The page can create codes (shown once), list customers, extend, reset
+devices, and revoke. It is disabled entirely when `GC_ADMIN_TOKEN` is unset.
+
+## Admin (terminal)
 
 Create a code. The VPN key prompt hides terminal echo and the key is passed
 through stdin, so it does not enter shell history:

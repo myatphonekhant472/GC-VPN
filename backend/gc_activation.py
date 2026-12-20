@@ -18,6 +18,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import os
@@ -25,6 +26,7 @@ import secrets
 import sqlite3
 import sys
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB_PATH = os.environ.get("GC_DB_PATH", os.path.join(os.path.dirname(__file__), "gc_vpn.db"))
@@ -200,8 +202,185 @@ def activate(code: str, device_id: str):
     }
 
 
+# --- Admin web page --------------------------------------------------------
+# Enabled only when GC_ADMIN_TOKEN (>=16 chars) is set. Login exchanges the
+# token for a signed, expiring HttpOnly cookie; every admin POST also needs
+# a CSRF token derived from that cookie. Keys and code hashes are never
+# rendered in the list.
+SESSION_COOKIE = "gc_admin"
+SESSION_TTL = 12 * 3600
+LOGIN_RATE_LIMIT = 10
+LOGIN_RATE_WINDOW = 600
+
+
+def admin_token() -> str:
+    token = os.environ.get("GC_ADMIN_TOKEN", "")
+    return token if len(token) >= 16 else ""
+
+
+def _session_signature(payload: str) -> str:
+    return hmac.new(_derived_key(b"admin-session"), payload.encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def make_session(now=None) -> str:
+    expires = int(now if now is not None else time.time()) + SESSION_TTL
+    payload = f"{expires}.{secrets.token_hex(16)}"
+    return f"{payload}.{_session_signature(payload)}"
+
+
+def valid_session(value: str, now=None) -> bool:
+    try:
+        expires_text, nonce, signature = value.split(".", 2)
+        expires = int(expires_text)
+    except (ValueError, AttributeError):
+        return False
+    if expires <= (now if now is not None else time.time()):
+        return False
+    return hmac.compare_digest(signature, _session_signature(f"{expires}.{nonce}"))
+
+
+def csrf_token(session: str) -> str:
+    return hmac.new(_derived_key(b"admin-csrf"), session.encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def list_customers():
+    conn = connect()
+    rows = conn.execute(
+        "SELECT c.rowid AS id,c.customer,c.protocol,c.plan,c.expires_at,"
+        "c.device_limit,c.revoked,"
+        "(SELECT COUNT(*) FROM devices d WHERE d.code_hash=c.code_hash) used "
+        "FROM codes c ORDER BY c.expires_at").fetchall()
+    conn.close()
+    return rows
+
+
+def revoke_by_id(row_id: int) -> int:
+    conn = connect()
+    n = conn.execute("UPDATE codes SET revoked=1 WHERE rowid=?", (row_id,)).rowcount
+    conn.commit(); conn.close()
+    return n
+
+
+def extend_by_id(row_id: int, days: int) -> int:
+    conn = connect()
+    n = conn.execute(
+        "UPDATE codes SET expires_at=MAX(expires_at,?) + ? WHERE rowid=? AND revoked=0",
+        (int(time.time()), days * 86400, row_id)).rowcount
+    conn.commit(); conn.close()
+    return n
+
+
+def reset_devices_by_id(row_id: int) -> int:
+    conn = connect()
+    n = conn.execute(
+        "DELETE FROM devices WHERE code_hash IN "
+        "(SELECT code_hash FROM codes WHERE rowid=?)", (row_id,)).rowcount
+    conn.commit(); conn.close()
+    return n
+
+
+_ADMIN_CSS = """
+body{font-family:system-ui,sans-serif;margin:0;padding:16px;background:#f4f8ff;color:#10233f}
+main{max-width:720px;margin:auto}h1{font-size:22px}h2{font-size:17px;margin-top:28px}
+.card{background:#fff;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 2px 10px #0b7fff22}
+label{display:block;margin:12px 0 4px;font-weight:600}
+input,select,textarea{width:100%;box-sizing:border-box;padding:12px;border:1px solid #b9cbe4;
+border-radius:10px;font-size:16px}button{background:#0b7fff;color:#fff;border:0;border-radius:10px;
+padding:12px 18px;font-size:16px;font-weight:700;margin-top:14px;cursor:pointer}
+button.small{padding:8px 12px;font-size:14px;margin:4px 4px 0 0}
+button.danger{background:#d92d20}button.grey{background:#5b6b82}
+.code{font-size:30px;font-weight:800;letter-spacing:2px;text-align:center;padding:18px;
+background:#eaf4ff;border-radius:12px;word-break:break-all}
+.err{background:#ffe4e0;color:#8a1c12;padding:12px;border-radius:10px}
+.ok{background:#e2f6e8;color:#145c2e;padding:12px;border-radius:10px}
+.meta{color:#4c5f7a;font-size:14px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1}.row button{flex:0 0 auto}
+"""
+
+
+def _admin_page(title, body):
+    return ("<!doctype html><html lang=\"my\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>{html.escape(title)}</title><style>{_ADMIN_CSS}</style></head>"
+            f"<body><main>{body}</main></body></html>")
+
+
+def _login_page(error=""):
+    err = f"<p class=err>{html.escape(error)}</p>" if error else ""
+    return _admin_page("GC VPN Admin", f"""
+<h1>GC VPN Admin</h1>{err}
+<form class=card method=post action=/admin/login>
+<label>Admin token</label>
+<input type=password name=token autocomplete=current-password required autofocus>
+<button>ဝင်မယ် (Login)</button></form>""")
+
+
+def _dashboard_page(session, notice=""):
+    csrf = csrf_token(session)
+    now = int(time.time())
+    cards = []
+    for r in list_customers():
+        if r["revoked"]:
+            status = "Revoked (ပိတ်ပြီး)"
+        elif r["expires_at"] <= now:
+            status = "Expired (သက်တမ်းကုန်)"
+        else:
+            status = "Active"
+        expiry = time.strftime("%Y-%m-%d", time.gmtime(r["expires_at"]))
+        days_left = max(0, (r["expires_at"] - now) // 86400)
+        cards.append(f"""
+<div class=card><strong>{html.escape(r['customer'])}</strong>
+<div class=meta>{html.escape(r['plan'])} · {html.escape(r['protocol'])} ·
+သက်တမ်း {expiry} ({days_left} ရက်ကျန်) · Device {r['used']}/{r['device_limit']} · {status}</div>
+<form method=post action=/admin/extend class=row>
+<input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
+<div><label>ရက်တိုးမယ်</label><input type=number name=days value=30 min=1 max=3650 required></div>
+<button class=small>Extend</button></form>
+<form method=post action=/admin/reset-devices style=display:inline>
+<input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
+<button class="small grey">Reset devices</button></form>
+<form method=post action=/admin/revoke style=display:inline
+ onsubmit="return confirm('ဒီ customer ကို ပိတ်မှာ သေချာလား?')">
+<input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
+<button class="small danger">Revoke</button></form></div>""")
+    note = f"<p class=ok>{html.escape(notice)}</p>" if notice else ""
+    return _admin_page("GC VPN Admin", f"""
+<h1>GC VPN Admin</h1>{note}
+<h2>Code အသစ် ထုတ်မယ်</h2>
+<form class=card method=post action=/admin/create>
+<input type=hidden name=csrf value={csrf}>
+<label>Customer နာမည်</label><input name=customer maxlength=80 required>
+<label>Protocol</label><select name=protocol>
+<option value=vless>VLESS</option><option value=outline>Outline</option></select>
+<label>Plan</label><input name=plan value=Basic maxlength=40 required>
+<div class=row><div><label>ရက် (days)</label>
+<input type=number name=days value=30 min=1 max=3650 required></div>
+<div><label>Device အရေအတွက်</label>
+<input type=number name=devices value=1 min=1 max=20 required></div></div>
+<label>VPN key / subscription link</label>
+<textarea name=key rows=3 required autocomplete=off autocapitalize=off spellcheck=false></textarea>
+<button>Code ထုတ်မယ်</button></form>
+<h2>Customers</h2>{''.join(cards) or '<p class=meta>Customer မရှိသေးပါ။</p>'}
+<form method=post action=/admin/logout>
+<input type=hidden name=csrf value={csrf}>
+<button class="small grey">Logout</button></form>""")
+
+
+def _code_page(code, customer):
+    return _admin_page("Activation code", f"""
+<h1>Code ရပါပြီ</h1>
+<p>{html.escape(customer)} အတွက် activation code:</p>
+<div class=code id=code>{html.escape(code)}</div>
+<p class=err>ဒီ code ကို ဒီတစ်ခါပဲ ပြတာပါ။ အခုပဲ copy ကူးပြီး customer ကို ပို့ပါ။</p>
+<button onclick="navigator.clipboard.writeText(document.getElementById('code').textContent)">Copy ကူးမယ်</button>
+<p><a href=/admin>← Admin page သို့ ပြန်သွားမယ်</a></p>""")
+
+
 # --- HTTP server -----------------------------------------------------------
-_hits = {}  # ip -> [timestamps]
+_hits = {}        # ip -> [timestamps] for /v1/activate
+_login_hits = {}  # ip -> [timestamps] for /admin/login
 RATE_LIMIT = 20      # attempts
 RATE_WINDOW = 600    # per 10 minutes
 
@@ -217,30 +396,96 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        if self.path == "/healthz":
-            self._json(200, {"ok": True})
-        else:
-            self._json(404, {"error": "not_found"})
-
-    def do_POST(self):
-        if self.path != "/v1/activate":
-            return self._json(404, {"error": "not_found"})
+    def _client_ip(self):
         ip = self.client_address[0]
-        # cloudflared connects from loopback. Only then may the real client IP
-        # come from Cloudflare; never trust this header from a direct client.
+        # cloudflared connects from loopback/LAN. Only then may the real
+        # client IP come from Cloudflare; never trust it from a direct client.
         if ip in ("127.0.0.1", "::1") and os.environ.get("GC_TRUST_CF_CONNECTING_IP") == "1":
             forwarded = self.headers.get("CF-Connecting-IP", "").strip()
             try:
                 ip = str(ipaddress.ip_address(forwarded))
             except ValueError:
                 pass
+        return ip
+
+    @staticmethod
+    def _rate_limited(store, ip, limit, window):
         now = time.time()
-        hits = [t for t in _hits.get(ip, []) if now - t < RATE_WINDOW]
-        if len(hits) >= RATE_LIMIT:
-            return self._json(429, {"error": "rate_limited"})
+        hits = [t for t in store.get(ip, []) if now - t < window]
+        if len(hits) >= limit:
+            store[ip] = hits
+            return True
         hits.append(now)
-        _hits[ip] = hits
+        store[ip] = hits
+        return False
+
+    def _html(self, status, page, extra_headers=()):
+        body = page.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; style-src 'unsafe-inline'; "
+                         "script-src 'unsafe-inline'; form-action 'self'; "
+                         "base-uri 'none'; frame-ancestors 'none'")
+        for name, value in extra_headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _redirect_admin(self, extra_headers=()):
+        self.send_response(303)
+        self.send_header("Location", "/admin")
+        self.send_header("Cache-Control", "no-store")
+        for name, value in extra_headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _session(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == SESSION_COOKIE and valid_session(value):
+                return value
+        return ""
+
+    def _cookie_header(self, value, max_age):
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
+        return ("Set-Cookie",
+                f"{SESSION_COOKIE}={value}; Path=/admin; Max-Age={max_age}; "
+                f"HttpOnly; SameSite=Strict{secure}")
+
+    def _form(self):
+        length = min(int(self.headers.get("Content-Length", 0)), 16384)
+        parsed = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+        return {k: v[0] for k, v in parsed.items()}
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/healthz":
+            self._json(200, {"ok": True})
+        elif path == "/admin":
+            if not admin_token():
+                self._json(404, {"error": "not_found"})
+            elif self._session():
+                self._html(200, _dashboard_page(self._session()))
+            else:
+                self._html(200, _login_page())
+        else:
+            self._json(404, {"error": "not_found"})
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/admin/"):
+            return self._admin_post(path)
+        if path != "/v1/activate":
+            return self._json(404, {"error": "not_found"})
+        if self._rate_limited(_hits, self._client_ip(), RATE_LIMIT, RATE_WINDOW):
+            return self._json(429, {"error": "rate_limited"})
         try:
             length = min(int(self.headers.get("Content-Length", 0)), 16384)
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -248,6 +493,70 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad_json"})
         status, payload = activate(str(data.get("code", "")), str(data.get("device_id", "")))
         self._json(status, payload)
+
+    def _admin_post(self, path):
+        if not admin_token():
+            return self._json(404, {"error": "not_found"})
+        try:
+            form = self._form()
+        except (ValueError, UnicodeDecodeError):
+            return self._html(400, _login_page("Bad request."))
+        if path == "/admin/login":
+            if self._rate_limited(_login_hits, self._client_ip(),
+                                  LOGIN_RATE_LIMIT, LOGIN_RATE_WINDOW):
+                return self._html(429, _login_page("အကြိမ်များသွားပါပြီ။ ခဏစောင့်ပြီး ပြန်ကြိုးစားပါ။"))
+            if not hmac.compare_digest(form.get("token", ""), admin_token()):
+                return self._html(401, _login_page("Token မှားနေပါတယ်။"))
+            return self._redirect_admin([self._cookie_header(make_session(), SESSION_TTL)])
+        session = self._session()
+        if not session:
+            return self._html(401, _login_page("Login အရင်ဝင်ပါ။"))
+        if not hmac.compare_digest(form.get("csrf", ""), csrf_token(session)):
+            return self._html(403, _dashboard_page(session, "CSRF check failed. ပြန် load လုပ်ပါ။"))
+        if path == "/admin/logout":
+            return self._redirect_admin([self._cookie_header("", 0)])
+        if path == "/admin/create":
+            return self._admin_create(session, form)
+        if path in ("/admin/revoke", "/admin/extend", "/admin/reset-devices"):
+            try:
+                row_id = int(form.get("id", ""))
+                days = int(form.get("days", "30"))
+            except ValueError:
+                return self._html(400, _dashboard_page(session, "ထည့်ထားတာ မှားနေပါတယ်။"))
+            if path == "/admin/revoke":
+                revoke_by_id(row_id)
+                notice = "Revoke လုပ်ပြီးပါပြီ။"
+            elif path == "/admin/reset-devices":
+                reset_devices_by_id(row_id)
+                notice = "Devices reset လုပ်ပြီးပါပြီ။"
+            else:
+                if not 1 <= days <= 3650:
+                    return self._html(400, _dashboard_page(session, "ရက် 1-3650 ကြား ထည့်ပါ။"))
+                extend_by_id(row_id, days)
+                notice = f"{days} ရက် တိုးပြီးပါပြီ။"
+            return self._html(200, _dashboard_page(session, notice))
+        return self._json(404, {"error": "not_found"})
+
+    def _admin_create(self, session, form):
+        customer = form.get("customer", "").strip()
+        protocol = form.get("protocol", "")
+        plan = form.get("plan", "Basic").strip() or "Basic"
+        key = form.get("key", "").strip()
+        try:
+            days = int(form.get("days", ""))
+            devices = int(form.get("devices", ""))
+        except ValueError:
+            days = devices = 0
+        prefixes = {"vless": ("vless://", "https://", "http://"),
+                    "outline": ("ss://", "https://", "http://")}
+        if (not customer or len(customer) > 80 or protocol not in prefixes
+                or len(plan) > 40 or not 1 <= days <= 3650
+                or not 1 <= devices <= 20 or not key or len(key) > 4096
+                or not key.startswith(prefixes[protocol])):
+            return self._html(400, _dashboard_page(
+                session, "ထည့်ထားတာ စစ်ပါ — နာမည်/protocol/key ပုံစံ မှန်ရပါမယ်။"))
+        code = create_code(customer, protocol, key, days, devices, plan)
+        return self._html(200, _code_page(code, customer))
 
     def log_message(self, *args):  # never log codes/configs
         pass

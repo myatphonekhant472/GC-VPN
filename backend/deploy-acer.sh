@@ -54,6 +54,18 @@ if [ ! -s "$ENV_FILE" ]; then
 else
     echo 'Keeping the existing activation pepper.'
 fi
+# Admin web page token: append if absent, never print the value.
+if ! grep -q '^GC_ADMIN_TOKEN=' "$ENV_FILE"; then
+    admin_token="$(hexdump -v -e '1/1 "%02x"' -n 32 /dev/urandom 2>/dev/null || xxd -p -l 32 /dev/urandom 2>/dev/null | tr -d '\n' || openssl rand -hex 32 2>/dev/null)"
+    [ "${#admin_token}" -eq 64 ] || {
+        echo 'Could not generate the admin token.' >&2
+        exit 1
+    }
+    printf 'GC_ADMIN_TOKEN=%s\n' "$admin_token" >> "$ENV_FILE"
+    unset admin_token
+    echo 'Generated a new admin token (not displayed).'
+    echo 'View it yourself on the Acer: grep GC_ADMIN_TOKEN /overlay/gc-activation/gc-activation.env'
+fi
 chmod 600 "$ENV_FILE"
 
 docker build -t gc-activation:local "$APP_DIR"
@@ -75,7 +87,7 @@ docker run -d \
     --env-file "$ENV_FILE" \
     -e GC_DB_PATH=/data/gc_vpn.db \
     -e GC_TRUST_CF_CONNECTING_IP=1 \
-    -p 127.0.0.1:8787:8787 \
+    -p 192.168.1.101:8787:8787 \
     -v "$DATA_DIR:/data" \
     -v "$BACKUP_DIR:/backups" \
     gc-activation:local >/dev/null
@@ -88,9 +100,9 @@ healthy=0
 attempt=1
 while [ "$attempt" -le 30 ]; do
     if command -v curl >/dev/null 2>&1; then
-        response="$(curl -fsS http://127.0.0.1:8787/healthz 2>/dev/null || true)"
+        response="$(curl -fsS http://192.168.1.101:8787/healthz 2>/dev/null || true)"
     else
-        response="$(wget -qO- http://127.0.0.1:8787/healthz 2>/dev/null || true)"
+        response="$(wget -qO- http://192.168.1.101:8787/healthz 2>/dev/null || true)"
     fi
     case "$response" in
         *'"ok": true'*|*'"ok":true'*)
@@ -109,11 +121,13 @@ if [ "$healthy" -ne 1 ]; then
 fi
 
 cat <<'EOF'
-GC activation backend is healthy on 127.0.0.1:8787.
+GC activation backend is healthy on 192.168.1.101:8787.
 
 Next, add this public hostname to the existing Cloudflare Tunnel:
-  activate.gcworld.me -> http://localhost:8787
+  activate.gcworld.me -> http://192.168.1.101:8787
 
+Admin web page: https://activate.gcworld.me/admin
+  (token: grep GC_ADMIN_TOKEN /overlay/gc-activation/gc-activation.env)
 Admin command:
   gc-admin list
 

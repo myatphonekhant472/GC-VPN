@@ -54,6 +54,16 @@ class GcStrings {
   String lastUpdated(String date) =>
       _t('Last updated: $date', 'နောက်ဆုံး update: $date');
 
+  // Home stat / support cards (approved 2026-12-21)
+  String get download => _t('Download', 'Download');
+  String get upload => _t('Upload', 'Upload');
+  String get daysLeft => _t('Days left', 'ကျန်ရက်');
+  String get piHoleLine => _t(
+        'Pi-hole • Fewer ads',
+        'Pi-hole • ကြော်ငြာ လျော့နည်း',
+      );
+  String get needHelp => _t('Need help?', 'အကူအညီ လိုပါသလား?');
+
   // Settings GC tiles
   String get language => _t('Language', 'ဘာသာစကား');
   String get newCode => _t('New activation code', 'Activation code အသစ်');

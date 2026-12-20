@@ -14,6 +14,7 @@ import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
+import 'package:hiddify/features/stats/notifier/stats_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hiddify/core/localization/locale_preferences.dart';
@@ -160,6 +161,195 @@ class GcPlanCard extends ConsumerWidget {
   }
 }
 
+String _speed(int bytesPerSecond) {
+  if (bytesPerSecond < 1024) return '$bytesPerSecond B/s';
+  if (bytesPerSecond < 1024 * 1024) {
+    return '${(bytesPerSecond / 1024).toStringAsFixed(1)} KB/s';
+  }
+  if (bytesPerSecond < 1024 * 1024 * 1024) {
+    return '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+  }
+  return '${(bytesPerSecond / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB/s';
+}
+
+Widget _statCard(
+  BuildContext context, {
+  required String label,
+  required String value,
+  String? subtitle,
+}) {
+  final theme = Theme.of(context);
+  return Container(
+    constraints: const BoxConstraints(minHeight: 92),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: theme.colorScheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: theme.colorScheme.outlineVariant.withValues(alpha: .5)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// 2x2 Home stat grid below the plan card (approved mockup 2026-12-21):
+/// live download/upload speed from the upstream stats stream (zero while
+/// disconnected), real days left from the expiry, and the server card.
+class GcHomeStats extends ConsumerWidget {
+  const GcHomeStats({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = GcStrings.of(context);
+    // Only the two speeds, so the grid rebuilds when they change, not on
+    // every other field of the core's per-second status.
+    final (downlink, uplink) = ref.watch(
+      statsNotifierProvider.select((stats) {
+        final info = stats.asData?.value;
+        return info == null ? (0, 0) : (info.downlink.toInt(), info.uplink.toInt());
+      }),
+    );
+    final profile = ref.watch(activeProfileProvider).value;
+    final info = profile is RemoteProfileEntity ? profile.subInfo : null;
+    return FutureBuilder<_PlanData>(
+      future: _loadPlan(),
+      builder: (context, snap) {
+        final expires = snap.data?.expiresAt ??
+            (info != null && !info.hasNoExpiry ? info.expire : null);
+        int? daysLeft;
+        if (expires != null) {
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          final expiryDay = DateTime(expires.year, expires.month, expires.day);
+          final days = expiryDay.difference(today).inDays;
+          daysLeft = days < 0 ? 0 : days;
+        }
+        return Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _statCard(
+                    context,
+                    label: '↓ ${s.download}',
+                    value: _speed(downlink),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _statCard(
+                    context,
+                    label: '↑ ${s.upload}',
+                    value: _speed(uplink),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _statCard(
+                    context,
+                    label: s.daysLeft,
+                    value: daysLeft?.toString() ?? '—',
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _statCard(
+                    context,
+                    label: s.server,
+                    value: 'Singapore',
+                    subtitle: s.piHoleLine,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Home support card (approved mockup 2026-12-21): opens Telegram.
+class GcSupportCard extends StatelessWidget {
+  const GcSupportCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = GcStrings.of(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            gradient: LinearGradient(
+              colors: [
+                gcBlue.withValues(alpha: .22),
+                gcPurple.withValues(alpha: .22),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: gcPurple.withValues(alpha: .35)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.needHelp,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Telegram @Arcade2028',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class GcHomePage extends ConsumerStatefulWidget {
   const GcHomePage({super.key});
 
@@ -249,6 +439,10 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
             ),
             const SizedBox(height: 28),
             const GcPlanCard(),
+            const SizedBox(height: 16),
+            const GcHomeStats(),
+            const SizedBox(height: 12),
+            const GcSupportCard(),
           ],
         ),
       ),

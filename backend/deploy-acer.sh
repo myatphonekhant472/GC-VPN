@@ -80,9 +80,9 @@ docker run -d \
     -v "$BACKUP_DIR:/backups" \
     gc-activation:local >/dev/null
 
-mkdir -p /usr/local/bin
-cp "$BASE_DIR/gc-admin.sh" /usr/local/bin/gc-admin
-chmod 700 /usr/local/bin/gc-admin
+# /usr/local/bin is not writable on ImmortalWrt; use /usr/bin
+cp "$BASE_DIR/gc-admin.sh" /usr/bin/gc-admin
+chmod 700 /usr/bin/gc-admin
 
 healthy=0
 attempt=1

@@ -1,4 +1,5 @@
-// GC VPN redesigned Home / Usage pages (approved mockup 2026-12-20).
+// GC VPN redesigned Home page (approved mockup 2026-12-20;
+// Usage tab removed 2026-12-21 — Home already shows plan/GB/expiry).
 // English + Myanmar UI (GcStrings). Brand gradient blue -> purple, rounded cards, small
 // central 112dp connect circle (upstream ConnectionButton, resized by patch;
 // its built-in label is hidden so this page's status line is the only one).
@@ -76,12 +77,11 @@ Widget _progressBar(double ratio) {
   );
 }
 
-/// Plan / GB / expiry card shared by Home and Usage. Honest to real data:
+/// Plan / GB / expiry card on Home. Honest to real data:
 /// GB only when the profile carries subscription info, expiry from the
 /// activation response (or subscription info), plan name when known.
 class GcPlanCard extends ConsumerWidget {
-  const GcPlanCard({super.key, this.detailed = false});
-  final bool detailed;
+  const GcPlanCard({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -96,7 +96,6 @@ class GcPlanCard extends ConsumerWidget {
         final expires = snap.data?.expiresAt ??
             (info != null && !info.hasNoExpiry ? info.expire : null);
         final expired = expires != null && expires.isBefore(DateTime.now());
-        final daysLeft = expires?.difference(DateTime.now()).inDays;
         return _card(
           context,
           Column(
@@ -132,20 +131,11 @@ class GcPlanCard extends ConsumerWidget {
                 Text(s.gbUsed(_gb(info.consumption), _gb(info.total))),
                 const SizedBox(height: 8),
                 _progressBar(info.ratio),
-                if (detailed) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    s.gbRemaining(_gb(info.remainingBW < 0 ? 0 : info.remainingBW)),
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                ],
                 const SizedBox(height: 12),
               ],
               if (expires != null)
                 Text(
-                  detailed && daysLeft != null && !expired
-                      ? s.expiresDays(_date(expires), daysLeft)
-                      : s.expires(_date(expires)),
+                  s.expires(_date(expires)),
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 )
               else
@@ -450,49 +440,6 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
   }
 }
 
-class GcUsagePage extends ConsumerWidget {
-  const GcUsagePage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final s = GcStrings.of(context);
-    final profile = ref.watch(activeProfileProvider).value;
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          children: [
-            Text(s.usageTitle, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 20),
-            const GcPlanCard(detailed: true),
-            const SizedBox(height: 16),
-            _card(
-              context,
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(s.server, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text(s.serverLine),
-                  if (profile != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      s.lastUpdated(_date(profile.lastUpdate)),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Settings toggle: connect automatically when the app launches.
 /// Default off. (Android always-on VPN / boot start is a system setting.)
 class GcAutoConnectTile extends StatefulWidget {
@@ -670,6 +617,3 @@ class GcLanguageTile extends ConsumerWidget {
     );
   }
 }
-
-/// Keeps go_router import referenced for settings tiles inserted by patch.
-void gcGoUsage(BuildContext context) => context.go('/usage');

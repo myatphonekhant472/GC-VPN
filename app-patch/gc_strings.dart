@@ -16,7 +16,6 @@ class GcStrings {
 
   // Bottom navigation
   String get navHome => _t('Home', 'ပင်မ');
-  String get navUsage => _t('Usage', 'အသုံးပြုမှု');
   String get navSettings => _t('Settings', 'ဆက်တင်');
 
   // Home status
@@ -29,7 +28,7 @@ class GcStrings {
   String get secure => _t('Secure', 'လုံခြုံပါတယ်');
   String get tapToConnect => _t('Tap to connect', 'ချိတ်ဆက်ရန် နှိပ်ပါ');
 
-  // Plan card / Usage
+  // Plan card
   String planName(String? plan) => plan == null || plan.isEmpty
       ? _t('GC VPN Plan', 'GC VPN အစီအစဉ်')
       : _t('$plan Plan', '$plan အစီအစဉ်');
@@ -37,22 +36,9 @@ class GcStrings {
   String get expired => _t('Expired', 'သက်တမ်းကုန်');
   String gbUsed(String used, String total) =>
       _t('$used GB used / $total GB', '$used GB သုံးပြီး / $total GB');
-  String gbRemaining(String remaining) =>
-      _t('$remaining GB remaining', '$remaining GB ကျန်သေးသည်');
   String expires(String date) => _t('Expires: $date', 'သက်တမ်းကုန်ရက်: $date');
-  String expiresDays(String date, int days) => _t(
-        'Expires: $date ($days days left)',
-        'သက်တမ်းကုန်ရက်: $date ($days ရက် ကျန်သေးသည်)',
-      );
   String get singaporeServer => _t('Singapore server', 'Singapore server');
-  String get usageTitle => _t('Usage', 'အသုံးပြုမှု');
   String get server => _t('Server', 'Server');
-  String get serverLine => _t(
-        'Singapore • Pi-hole (fewer ads)',
-        'Singapore • Pi-hole (ကြော်ငြာ လျော့နည်းစေသည်)',
-      );
-  String lastUpdated(String date) =>
-      _t('Last updated: $date', 'နောက်ဆုံး update: $date');
 
   // Home stat / support cards (approved 2026-12-21)
   String get download => _t('Download', 'Download');

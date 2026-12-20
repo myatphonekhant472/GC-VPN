@@ -968,9 +968,10 @@ def main() -> None:
     tile.write_text(text, encoding="utf-8")
 
 
-    # 4h. Approved GC design (2026-12-20): bottom nav Home / Usage /
-    # Settings (mobile), GC home + usage pages, 112dp connect circle,
-    # English + Myanmar. Desktop branches stay upstream.
+    # 4h. Approved GC design (2026-12-20): bottom nav Home / Settings
+    # (mobile; Usage tab removed 2026-12-21 as redundant — Home shows
+    # plan/GB/expiry/days-left/speed), GC home page, 112dp connect
+    # circle, English + Myanmar. Desktop branches stay upstream.
     btn = fork / "lib/features/home/widget/connection_button.dart"
     # 112dp: Myat asked slightly bigger again after the 92dp build #23.
     replace(btn, "static const _size = 92.0;", "static const _size = 112.0;", required=False)
@@ -987,38 +988,51 @@ def main() -> None:
             "import 'package:hiddify/features/home/widget/home_page.dart';",
             1,
         )
-    text = text.replace("['home', 'settings'][index]", "['home', 'usage', 'settings'][index]", 1)
-    text = text.replace("['home', 'settings'].indexOf(name)", "['home', 'usage', 'settings'].indexOf(name)", 1)
+    # Mobile branches are Home / Settings only. Undo the Usage branch
+    # inserted by earlier patch versions (removed 2026-12-21).
+    text = text.replace("['home', 'usage', 'settings'][index]", "['home', 'settings'][index]", 1)
+    text = text.replace("['home', 'usage', 'settings'].indexOf(name)", "['home', 'settings'].indexOf(name)", 1)
     text = text.replace(
         "builder: (_, _) => FocusScope(node: branchesScope['home'], child: const HomePage()),",
         "builder: (_, _) => FocusScope(node: branchesScope['home'], child: const GcHomePage()),",
         1,
     )
-    if "GcUsagePage" not in text:
-        anchor = "            if (showProfilesAction)\n"
-        usage_branch = (
-            "            if (isMobileBreakpoint)\n"
-            "              StatefulShellBranch(\n"
-            "                routes: <GoRoute>[\n"
-            "                  GoRoute(\n"
-            "                    name: 'usage',\n"
-            "                    path: '/usage',\n"
-            "                    builder: (_, _) => const GcUsagePage(),\n"
-            "                  ),\n"
-            "                ],\n"
-            "              ),\n"
-        )
-        if anchor not in text:
-            fail("usage branch anchor not found")
-        text = text.replace(anchor, usage_branch + anchor, 1)
+    text, _ = re.subn(
+        r"            if \(isMobileBreakpoint\)\n"
+        r"              StatefulShellBranch\(\n"
+        r"                routes: <GoRoute>\[\n"
+        r"                  GoRoute\(\n"
+        r"                    name: 'usage',\n"
+        r"                    path: '/usage',\n"
+        r"                    builder: \(_, _\) => const GcUsagePage\(\),\n"
+        r"                  \),\n"
+        r"                \],\n"
+        r"              \),\n",
+        "",
+        text,
+        count=1,
+    )
+    if "GcUsagePage" in text or "'usage'" in text:
+        fail("usage branch still present in router after removal")
+    if "['home', 'settings'][index]" not in text:
+        fail("mobile branch list anchor not found in router")
     router.write_text(text, encoding="utf-8")
 
     adaptive = fork / "lib/core/router/adaptive_layout/my_adaptive_layout.dart"
     text = adaptive.read_text(encoding="utf-8")
+    # Two mobile destinations (Home / Settings); undo the three-tab
+    # selectedIndex from the Usage-tab version.
     text = text.replace(
-        "selectedIndex: navigationShell.currentIndex <= 1 ? navigationShell.currentIndex : 0,",
         "selectedIndex: navigationShell.currentIndex <= 2 ? navigationShell.currentIndex : 0,",
+        "selectedIndex: navigationShell.currentIndex <= 1 ? navigationShell.currentIndex : 0,",
         1,
+    )
+    # Remove the Usage destination inserted by earlier patch versions.
+    text, _ = re.subn(
+        r"    if \(isMobileBreakpoint\) ShellRouteAction\(Icons\.data_usage_rounded, .*\n",
+        "",
+        text,
+        count=1,
     )
     # Bottom-nav labels follow the chosen language (English / Myanmar).
     text = text.replace(
@@ -1027,20 +1041,14 @@ def main() -> None:
         1,
     )
     text = text.replace(
-        "ShellRouteAction(Icons.data_usage_rounded, 'Usage')",
-        "ShellRouteAction(Icons.data_usage_rounded, t.$meta.locale.languageCode == 'my' ? 'အသုံးပြုမှု' : 'Usage')",
-        1,
-    )
-    text = text.replace(
         "ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? 'Settings' : t.pages.settings.title),",
         "ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ဆက်တင်' : 'Settings') : t.pages.settings.title),",
         1,
     )
-    if "အသုံးပြုမှု" not in text:
+    if "ပင်မ" not in text:
         text = text.replace(
             "    ShellRouteAction(Icons.power_settings_new_rounded, t.pages.home.title),",
-            "    ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ပင်မ' : 'Home') : t.pages.home.title),\n"
-            "    if (isMobileBreakpoint) ShellRouteAction(Icons.data_usage_rounded, t.$meta.locale.languageCode == 'my' ? 'အသုံးပြုမှု' : 'Usage'),",
+            "    ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ပင်မ' : 'Home') : t.pages.home.title),",
             1,
         )
         text = text.replace(
@@ -1048,6 +1056,8 @@ def main() -> None:
             "    ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ဆက်တင်' : 'Settings') : t.pages.settings.title),",
             1,
         )
+    if "data_usage_rounded" in text or "ပင်မ" not in text or "ဆက်တင်" not in text:
+        fail("bottom-nav Home/Settings anchors not found in adaptive layout")
     adaptive.write_text(text, encoding="utf-8")
 
     # Settings GC cards: Language, Theme, Update server, Per-app proxy,

@@ -16,11 +16,16 @@ class ActivationPage extends StatefulWidget {
     required this.client,
     required this.onActivated,
     required this.onKeySubmitted,
+    this.onBack,
   });
 
   final ActivationClient client;
   final Future<bool> Function(ActivationResult result) onActivated;
   final Future<bool> Function(String key) onKeySubmitted;
+
+  /// Non-null only when opened from Settings to replace an existing key;
+  /// first entry and the expired/broken gate pass null (no way back).
+  final VoidCallback? onBack;
 
   @override
   State<ActivationPage> createState() => _ActivationPageState();
@@ -61,7 +66,10 @@ class _ActivationPageState extends State<ActivationPage> {
       final imported = await widget.onActivated(result);
       if (!mounted) return;
       if (!imported) {
-        setState(() => _codeError = 'Config ထည့်လို့မရပါ။ GC IT Solutions ကို ဆက်သွယ်ပါ။');
+        setState(
+          () => _codeError =
+              'Config ထည့်လို့မရပါ။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
+        );
       }
     } on ActivationException catch (e) {
       if (!mounted) return;
@@ -78,7 +86,9 @@ class _ActivationPageState extends State<ActivationPage> {
         !key.startsWith('ss://') &&
         !key.startsWith('https://') &&
         !key.startsWith('http://')) {
-      setState(() => _keyError = 'Subscription link သို့မဟုတ် key အမှန် ထည့်ပါ။');
+      setState(
+        () => _keyError = 'Subscription link သို့မဟုတ် key အမှန် ထည့်ပါ။',
+      );
       return;
     }
     setState(() {
@@ -107,87 +117,102 @@ class _ActivationPageState extends State<ActivationPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('GC VPN')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            const SizedBox(height: 24),
-            const Text(
-              'Activation Code ထည့်ပါ',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'GC IT Solutions က ပေးတဲ့ code ကို ထည့်ပြီး Activate နှိပ်ပါ။',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            TextField(
-              controller: _codeController,
-              textCapitalization: TextCapitalization.characters,
-              autocorrect: false,
-              decoration: InputDecoration(
-                hintText: 'GC-XXXX-XXXX',
-                border: const OutlineInputBorder(),
-                errorText: _codeError,
-              ),
-              onSubmitted: (_) => _submitCode(),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                onPressed: _busy ? null : _submitCode,
-                child: _busyOrText('Activate'),
-              ),
-            ),
-            const SizedBox(height: 32),
-            const Row(
-              children: [
-                Expanded(child: Divider()),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: Text('သို့မဟုတ်'),
+    return PopScope(
+      canPop: widget.onBack == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) widget.onBack?.call();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: widget.onBack == null
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: widget.onBack,
                 ),
-                Expanded(child: Divider()),
-              ],
-            ),
-            const SizedBox(height: 32),
-            const Text(
-              'Subscription Link / Key ထည့်ပါ',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'GC IT Solutions က ပေးတဲ့ subscription link သို့မဟုတ် key ကို paste လုပ်ပါ။',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            TextField(
-              controller: _keyController,
-              autocorrect: false,
-              enableSuggestions: false,
-              minLines: 3,
-              maxLines: 5,
-              decoration: InputDecoration(
-                hintText: 'https://... သို့မဟုတ် vless://...',
-                border: const OutlineInputBorder(),
-                errorText: _keyError,
+          title: const Text('GC VPN'),
+        ),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              const SizedBox(height: 24),
+              const Text(
+                'Activation Code ထည့်ပါ',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 52,
-              child: OutlinedButton(
-                onPressed: _busy ? null : _submitKey,
-                child: _busyOrText('ထည့်မယ်'),
+              const SizedBox(height: 8),
+              const Text(
+                'GC IT Solutions က ပေးတဲ့ code ကို ထည့်ပြီး Activate နှိပ်ပါ။',
+                textAlign: TextAlign.center,
               ),
-            ),
-          ],
+              const SizedBox(height: 24),
+              TextField(
+                controller: _codeController,
+                textCapitalization: TextCapitalization.characters,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  hintText: 'GC-XXXX-XXXX',
+                  border: const OutlineInputBorder(),
+                  errorText: _codeError,
+                ),
+                onSubmitted: (_) => _submitCode(),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 52,
+                child: FilledButton(
+                  onPressed: _busy ? null : _submitCode,
+                  child: _busyOrText('Activate'),
+                ),
+              ),
+              const SizedBox(height: 32),
+              const Row(
+                children: [
+                  Expanded(child: Divider()),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Text('သို့မဟုတ်'),
+                  ),
+                  Expanded(child: Divider()),
+                ],
+              ),
+              const SizedBox(height: 32),
+              const Text(
+                'Subscription Link / Key ထည့်ပါ',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'GC IT Solutions က ပေးတဲ့ subscription link သို့မဟုတ် key ကို paste လုပ်ပါ။',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              TextField(
+                controller: _keyController,
+                autocorrect: false,
+                enableSuggestions: false,
+                minLines: 3,
+                maxLines: 5,
+                decoration: InputDecoration(
+                  hintText: 'https://... သို့မဟုတ် vless://...',
+                  border: const OutlineInputBorder(),
+                  errorText: _keyError,
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 52,
+                child: OutlinedButton(
+                  onPressed: _busy ? null : _submitKey,
+                  child: _busyOrText('ထည့်မယ်'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

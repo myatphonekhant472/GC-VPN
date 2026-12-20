@@ -46,7 +46,10 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     }
     if (!mounted) return;
     setState(
-      () => _client = ActivationClient(baseUrl: gcActivateUrl, deviceId: deviceId!),
+      () => _client = ActivationClient(
+        baseUrl: gcActivateUrl,
+        deviceId: deviceId!,
+      ),
     );
   }
 
@@ -69,7 +72,10 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     if (!imported) return false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('gc_plan', result.plan);
-    await prefs.setInt('gc_expires_at', result.expiresAt.millisecondsSinceEpoch);
+    await prefs.setInt(
+      'gc_expires_at',
+      result.expiresAt.millisecondsSinceEpoch,
+    );
     return true;
   }
 
@@ -88,10 +94,17 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     if (client == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    // Back button only for the Settings replace flow with a profile to
+    // return to; first entry / expired-broken gate get no way back.
+    final isReplace =
+        GoRouterState.of(context).uri.queryParameters['replace'] == '1';
+    final hasProfile =
+        (ref.watch(profilesNotifierProvider).value ?? const []).isNotEmpty;
     return ActivationPage(
       client: client,
       onActivated: _onActivated,
       onKeySubmitted: _onKeySubmitted,
+      onBack: isReplace && hasProfile ? () => context.go('/home') : null,
     );
   }
 }

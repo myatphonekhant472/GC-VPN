@@ -855,7 +855,7 @@ def main() -> None:
         "colors: [buttonColor, Color.lerp(buttonColor, const Color(0xFF7C4DFF), .4)!]), "
         "border: Border.all(color: buttonColor.withValues(alpha: .25), width: 3), "
         "boxShadow: [BoxShadow(color: buttonColor.withValues(alpha: .35), blurRadius: 24, offset: const Offset(0, 10))]), "
-        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 38))),"
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 46))),"
     )
     old_face = (
         "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : "
@@ -866,19 +866,29 @@ def main() -> None:
     text = text.replace("width: 10), boxShadow:", "width: 3), boxShadow:")
     text = text.replace(
         "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 62)))",
-        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 38)))")
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 46)))")
+    text = text.replace(
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 38)))",
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 46)))")
     if old_face in text:
         text = text.replace(old_face, gc_face, 1)
     elif gc_face not in text:
         fail("connect-button face anchor not found")
-    if "AnimatedText(label, style: theme.textTheme.titleMedium)" in text:
-        text = text.replace(
-            "AnimatedText(label, style: theme.textTheme.titleMedium)",
-            "AnimatedText(label, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600))",
-            1,
-        )
-    elif "theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)" not in text:
-        fail("connect-button label anchor not found")
+    # GC home shows its own single status line (state colour, EN/MY), so the
+    # button's built-in label is hidden to avoid duplicate "Connected" text.
+    # The hint line (tap to retry / hold to stop) below it stays.
+    for label_old in (
+        "AnimatedText(label, style: theme.textTheme.titleMedium)",
+        "AnimatedText(label, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600))",
+    ):
+        if label_old in text:
+            text = text.replace(label_old, "const SizedBox.shrink()", 1)
+            break
+    else:
+        if "const SizedBox.shrink(),\n            AnimatedSwitcher(" not in text:
+            fail("connect-button label anchor not found")
+    text = text.replace(
+        "import 'package:hiddify/core/widget/animated_text.dart';\n", "", 1)
     connect.write_text(text, encoding="utf-8")
 
     # Home: soft blue sky instead of the grey eclipse wash, roomier card.
@@ -959,10 +969,14 @@ def main() -> None:
 
 
     # 4h. Approved GC design (2026-12-20): bottom nav Home / Usage /
-    # Settings (mobile), GC home + usage pages, small connect circle,
+    # Settings (mobile), GC home + usage pages, 112dp connect circle,
     # English + Myanmar. Desktop branches stay upstream.
     btn = fork / "lib/features/home/widget/connection_button.dart"
-    replace(btn, "static const _size = 148.0;", "static const _size = 92.0;")
+    # 112dp: Myat asked slightly bigger again after the 92dp build #23.
+    replace(btn, "static const _size = 92.0;", "static const _size = 112.0;", required=False)
+    replace(btn, "static const _size = 148.0;", "static const _size = 112.0;", required=False)
+    if "static const _size = 112.0;" not in btn.read_text(encoding="utf-8"):
+        fail("connect-button size anchor not found")
 
     router = fork / "lib/core/router/go_router/routing_config_notifier.dart"
     text = router.read_text(encoding="utf-8")

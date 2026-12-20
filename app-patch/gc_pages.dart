@@ -1,6 +1,7 @@
 // GC VPN redesigned Home / Usage pages (approved mockup 2026-12-20).
 // English + Myanmar UI (GcStrings). Brand gradient blue -> purple, rounded cards, small
-// central connect circle (the upstream ConnectionButton, shrunk by patch).
+// central 112dp connect circle (upstream ConnectionButton, resized by patch;
+// its built-in label is hidden so this page's status line is the only one).
 // No IP/protocol is shown; plan/GB/expiry come from the real profile
 // subscription info and the activation response stored in preferences.
 import 'package:go_router/go_router.dart';
@@ -230,13 +231,13 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
                 ),
               ],
             ),
-            const SizedBox(height: 40),
+            const SizedBox(height: 28),
             const Center(child: ConnectionButton()),
-            const SizedBox(height: 20),
+            const SizedBox(height: 8),
             Text(
               label,
               textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium?.copyWith(color: color, fontWeight: FontWeight.bold),
+              style: theme.textTheme.titleLarge?.copyWith(color: color, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             Text(
@@ -246,7 +247,7 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 28),
             const GcPlanCard(),
           ],
         ),

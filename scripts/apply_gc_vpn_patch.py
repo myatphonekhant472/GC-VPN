@@ -367,6 +367,18 @@ def main() -> None:
             fail("settings replace-key anchor not found")
     settings.write_text(text, encoding="utf-8")
 
+    # About: keep Source code (GC repo) + Telegram (@Arcade2028) only;
+    # remove Report a problem / Terms / Privacy (Hiddify website links).
+    about = fork / "lib/features/about/widget/about_page.dart"
+    text = about.read_text(encoding="utf-8")
+    for key in ("reportProblem", "termsAndConditions", "privacyPolicy"):
+        text, n = re.subn(
+            r"              ListTile\(\n                title: Text\(t\.pages\.about\." + key + r"\),.*?\n              \),\n",
+            "", text, count=1, flags=re.S)
+        if n != 1 and f"t.pages.about.{key}" in text:
+            fail(f"about {key} tile anchor not found")
+    about.write_text(text, encoding="utf-8")
+
     # Proxy list/card: hide protocol/setup type, disable proxy-info (config) view.
     for rel in (
         "lib/features/proxy/widget/proxy_tile.dart",

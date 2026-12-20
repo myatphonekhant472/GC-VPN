@@ -24,6 +24,12 @@ backend HTTPS deployment, signing secrets, first CI run + phone test.
 
 ## 2. Activation feature
 
+Activation-code-only since 2026-12-20 (Myat's decision, reversing the
+earlier hybrid entry): the entry screen accepts no direct subscription
+link or VLESS/Outline key paste, and every in-app add-profile surface
+(deep link, home widget, shortcut paste, opened files) is disabled.
+Subscription sync/update of the imported profile stays for renewals.
+
 Copy in:
 - `activation_client.dart` → `lib/features/activation/activation_client.dart`
 - `activation_page.dart` → `lib/features/activation/activation_page.dart`

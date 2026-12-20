@@ -1,11 +1,11 @@
 // GC VPN first-launch screen — original code for the GC VPN fork.
 // Drop into the fork at: lib/features/activation/activation_page.dart
 //
-// Customers can either:
-// 1. enter a GC activation code, which fetches their config from the backend; or
-// 2. paste a subscription link (https://...), VLESS (vless://) or Outline (ss://) key directly.
-//
-// Both paths hand the config to Hiddify's existing profile importer.
+// Customers enter a GC activation code only (decision 2026-12-20): direct
+// subscription-link / key paste was removed so device limits cannot be
+// bypassed and other services' keys cannot be used in GC VPN. The fetched
+// config is handed to Hiddify's existing profile importer.
+import 'package:hiddify/utils/uri_utils.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activation_client.dart';
@@ -15,15 +15,13 @@ class ActivationPage extends StatefulWidget {
     super.key,
     required this.client,
     required this.onActivated,
-    required this.onKeySubmitted,
     this.onBack,
   });
 
   final ActivationClient client;
   final Future<bool> Function(ActivationResult result) onActivated;
-  final Future<bool> Function(String key) onKeySubmitted;
 
-  /// Non-null only when opened from Settings to replace an existing key;
+  /// Non-null only when opened from Settings to replace the existing code;
   /// first entry and the expired/broken gate pass null (no way back).
   final VoidCallback? onBack;
 
@@ -33,29 +31,33 @@ class ActivationPage extends StatefulWidget {
 
 class _ActivationPageState extends State<ActivationPage> {
   final _codeController = TextEditingController();
-  final _keyController = TextEditingController();
   bool _busy = false;
   String? _codeError;
-  String? _keyError;
 
   static const _messages = {
-    'invalid_code': 'Code မှားနေပါတယ်။ ပြန်စစ်ပြီး ထည့်ပါ။',
-    'expired': 'သက်တမ်းကုန်သွားပါပြီ။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
-    'revoked': 'ဒီ code ကို ပိတ်ထားပါတယ်။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
-    'device_limit': 'Device အရေအတွက် ပြည့်သွားပါပြီ။',
-    'network': 'Internet ချိတ်ဆက်မှု မရပါ။ ပြန်ကြိုးစားပါ။',
+    'invalid_code': 'Invalid code. Please check it and try again.',
+    'expired': 'Your subscription has expired. Please contact GC IT Solutions.',
+    'revoked': 'This code has been disabled. Please contact GC IT Solutions.',
+    'device_limit': 'Device limit reached.',
+    'network': 'No internet connection. Please try again.',
   };
 
   @override
   void dispose() {
     _codeController.dispose();
-    _keyController.dispose();
     super.dispose();
   }
 
   Future<void> _submitCode() async {
     final code = _codeController.text.trim();
     if (code.isEmpty || _busy) return;
+    if (code.contains('://')) {
+      setState(
+        () => _codeError =
+            'That is a link/key. Please enter the activation code from GC IT Solutions.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _codeError = null;
@@ -68,7 +70,7 @@ class _ActivationPageState extends State<ActivationPage> {
       if (!imported) {
         setState(
           () => _codeError =
-              'Config ထည့်လို့မရပါ။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
+              'Could not load your config. Please contact GC IT Solutions.',
         );
       }
     } on ActivationException catch (e) {
@@ -79,136 +81,97 @@ class _ActivationPageState extends State<ActivationPage> {
     }
   }
 
-  Future<void> _submitKey() async {
-    final key = _keyController.text.trim();
-    if (key.isEmpty || _busy) return;
-    if (!key.startsWith('vless://') &&
-        !key.startsWith('ss://') &&
-        !key.startsWith('https://') &&
-        !key.startsWith('http://')) {
-      setState(
-        () => _keyError = 'Subscription link သို့မဟုတ် key အမှန် ထည့်ပါ။',
-      );
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _keyError = null;
-    });
-    try {
-      final imported = await widget.onKeySubmitted(key);
-      if (!mounted) return;
-      if (!imported) {
-        setState(() => _keyError = 'Key မှားနေပါတယ်။ ပြန်စစ်ပြီး ထည့်ပါ။');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
-  Widget _busyOrText(String text) {
-    if (!_busy) return Text(text);
-    return const SizedBox(
-      height: 20,
-      width: 20,
-      child: CircularProgressIndicator(strokeWidth: 2),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return PopScope(
       canPop: widget.onBack == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) widget.onBack?.call();
       },
       child: Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          leading: widget.onBack == null
-              ? null
-              : IconButton(
+        appBar: widget.onBack == null
+            ? null
+            : AppBar(
+                automaticallyImplyLeading: false,
+                leading: IconButton(
                   icon: const Icon(Icons.arrow_back),
                   onPressed: widget.onBack,
                 ),
-          title: const Text('GC VPN'),
-        ),
+              ),
         body: SafeArea(
           child: ListView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
             children: [
-              const SizedBox(height: 24),
-              const Text(
-                'Activation Code ထည့်ပါ',
+              Center(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset('assets/images/gc-logo.png', width: 88, height: 88),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'GC VPN',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'GC IT Solutions က ပေးတဲ့ code ကို ထည့်ပြီး Activate နှိပ်ပါ။',
+              Text(
+                'Enter your activation code to get started',
                 textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
               TextField(
                 controller: _codeController,
                 textCapitalization: TextCapitalization.characters,
                 autocorrect: false,
+                textAlign: TextAlign.center,
                 decoration: InputDecoration(
-                  hintText: 'GC-XXXX-XXXX',
-                  border: const OutlineInputBorder(),
+                  hintText: 'GC-XXXX-XXXX-XXXX',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
                   errorText: _codeError,
                 ),
                 onSubmitted: (_) => _submitCode(),
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                height: 52,
-                child: FilledButton(
-                  onPressed: _busy ? null : _submitCode,
-                  child: _busyOrText('Activate'),
-                ),
-              ),
-              const SizedBox(height: 32),
-              const Row(
-                children: [
-                  Expanded(child: Divider()),
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: Text('သို့မဟုတ်'),
+              Container(
+                height: 54,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0B7FFF), Color(0xFF7C4DFF)],
                   ),
-                  Expanded(child: Divider()),
-                ],
-              ),
-              const SizedBox(height: 32),
-              const Text(
-                'Subscription Link / Key ထည့်ပါ',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'GC IT Solutions က ပေးတဲ့ subscription link သို့မဟုတ် key ကို paste လုပ်ပါ။',
-                textAlign: TextAlign.center,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onPressed: _busy ? null : _submitCode,
+                  child: _busy
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Get Started',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
               ),
               const SizedBox(height: 24),
-              TextField(
-                controller: _keyController,
-                autocorrect: false,
-                enableSuggestions: false,
-                minLines: 3,
-                maxLines: 5,
-                decoration: InputDecoration(
-                  hintText: 'https://... သို့မဟုတ် vless://...',
-                  border: const OutlineInputBorder(),
-                  errorText: _keyError,
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 52,
-                child: OutlinedButton(
-                  onPressed: _busy ? null : _submitKey,
-                  child: _busyOrText('ထည့်မယ်'),
+              Card(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                child: ListTile(
+                  leading: const Icon(Icons.send_rounded, color: Color(0xFF0B7FFF)),
+                  title: const Text("Don't have a code?"),
+                  subtitle: const Text('Telegram @Arcade2028'),
+                  trailing: const Icon(Icons.open_in_new_rounded),
+                  onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),
                 ),
               ),
             ],

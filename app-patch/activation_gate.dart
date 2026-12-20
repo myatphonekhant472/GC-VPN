@@ -1,8 +1,9 @@
 // GC VPN activation gate — original code for the GC VPN fork.
 // Drop into the fork at: lib/features/activation/activation_gate.dart
-// Shown on first launch (replaces the upstream intro route). The customer can
-// enter an activation code or paste a VLESS/Outline key directly. Either
-// config is handed to Hiddify's existing profile importer, then home opens.
+// Shown on first launch (replaces the upstream intro route). The customer
+// enters an activation code only (decision 2026-12-20; no direct link/key
+// paste). The fetched config is handed to Hiddify's existing profile
+// importer, then home opens.
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
@@ -79,14 +80,6 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     return true;
   }
 
-  Future<bool> _onKeySubmitted(String key) async {
-    final imported = await _importAndOpen(key);
-    if (!imported) return false;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('gc_plan', 'VPN Key');
-    await prefs.remove('gc_expires_at');
-    return true;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,7 +96,6 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
     return ActivationPage(
       client: client,
       onActivated: _onActivated,
-      onKeySubmitted: _onKeySubmitted,
       onBack: isReplace && hasProfile ? () => context.go('/home') : null,
     );
   }

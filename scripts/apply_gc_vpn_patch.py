@@ -192,6 +192,18 @@ def main() -> None:
          'static const telegramChannelAppUrl = "tg://resolve?domain=Arcade2028";'),
         ('static const bugReportGithubIssueUrl = "https://github.com/hiddify/hiddify-app/issues/new";',
          'static const bugReportGithubIssueUrl = "https://github.com/myatphonekhant472/GC-VPN/issues/new";'),
+        # GC support/bug reports go to Myat's Telegram, never Hiddify
+        # (2026-12-20). No GC privacy/terms pages exist yet, so those
+        # constants point at the same Telegram instead of hiddify.com.
+        # licenseUrl stays upstream: GPL attribution/source offer.
+        ('static const bugReportEmail = "bug@hiddify.com";',
+         'static const bugReportEmail = "";'),
+        ('static const bugReportTelegramBot = "hiddify_issues_bot";',
+         'static const bugReportTelegramBot = "Arcade2028";'),
+        ('static const privacyPolicyUrl = "https://hiddify.com/privacy-policy/";',
+         'static const privacyPolicyUrl = "https://t.me/Arcade2028";'),
+        ('static const termsAndConditionsUrl = "https://hiddify.com/terms/";',
+         'static const termsAndConditionsUrl = "https://t.me/Arcade2028";'),
     ):
         replace(constants, old, new)
 
@@ -313,7 +325,7 @@ def main() -> None:
             # power icon, so on a re-run that face is the applied state.
             fail(f"logo anchor not found in {rel}")
 
-    # 4f. Customer lockdown: after first-launch activation/key entry, customers
+    # 4f. Customer lockdown: after first-launch activation-code entry, customers
     # cannot add another profile, share/copy/view the key or config, edit the
     # profile, or see which protocol/setup a server uses. Subscription update
     # (sync) stays, so renewals still reach the app.
@@ -398,26 +410,71 @@ def main() -> None:
     )
     if n != 1 and "const ChainSection()," in text:
         fail("settings subscription/chain anchor not found")
-    # GC: button back to activation/link entry to replace the key.
-    if "Key အသစ် ထည့်မယ်" not in text:
+    # GC: button back to activation-code entry to replace the code
+    # (activation-code-only since 2026-12-20; no link/key paste).
+    text = text.replace("title: 'Key အသစ် ထည့်မယ်'", "title: 'New activation code'")
+    text = text.replace("title: 'Activation code အသစ် ထည့်မယ်'", "title: 'New activation code'")
+    if text.count("title: 'New activation code'") > 1:
+        text, _ = re.subn(
+            r"          SettingsSection\(\n            title: 'New activation code',\n"
+            r"            icon: Icons\.key_rounded,\n"
+            r"            subtitle: const Text\('Activation code အသစ် ထည့်ရန်'\),\n"
+            r"            onTap: \(\) => context\.go\('/intro\?replace=1'\),\n"
+            r"          \),\n",
+            "", text, count=1)
+    text = text.replace(
+        "subtitle: const Text('Activation code / Subscription link အသစ် ထည့်ရန်')",
+        "subtitle: const Text('Enter a new activation code')")
+    if "New activation code" not in text:
         text, n = re.subn(
             r"(      body: ListView\(\n        children: \[\n)",
             r"\1          SettingsSection(\n"
-            r"            title: 'Key အသစ် ထည့်မယ်',\n"
+            r"            title: 'New activation code',\n"
             r"            icon: Icons.key_rounded,\n"
-            r"            subtitle: const Text('Activation code / Subscription link အသစ် ထည့်ရန်'),\n"
+            r"            subtitle: const Text('Enter a new activation code'),\n"
             r"            onTap: () => context.go('/intro?replace=1'),\n"
             r"          ),\n",
             text, count=1)
         if n != 1:
-            fail("settings replace-key anchor not found")
+            fail("settings replace-code anchor not found")
     settings.write_text(text, encoding="utf-8")
 
-    # About: keep Source code (GC repo) + Telegram (@Arcade2028) only;
-    # remove Report a problem / Terms / Privacy (Hiddify website links).
+    # About: Source code (GC repo) + Telegram support (@Arcade2028) only;
+    # remove Terms / Privacy (Hiddify website links). The upstream
+    # report-a-problem tile (Hiddify email/bot dialog) becomes a Burmese
+    # GC support tile opening Telegram (English-only UI, 2026-12-20).
     about = fork / "lib/features/about/widget/about_page.dart"
     text = about.read_text(encoding="utf-8")
-    for key in ("reportProblem", "termsAndConditions", "privacyPolicy"):
+    if "Help / Report a bug" not in text:
+        text, n = re.subn(
+            r"              ListTile\(\n                title: Text\(t\.pages\.about\.reportProblem\),.*?\n              \),\n",
+            "              ListTile(\n"
+            "                title: const Text('Help / Report a bug'),\n"
+            "                subtitle: const Text('Telegram @Arcade2028'),\n"
+            "                trailing: const Icon(Icons.send_rounded),\n"
+            "                onTap: () async {\n"
+            "                  await UriUtils.tryLaunch(Uri.parse(Constants.telegramChannelUrl));\n"
+            "                },\n"
+            "              ),\n",
+            text, count=1, flags=re.S)
+        if n != 1:
+            # Already-patched fork: the old patch removed the tile outright,
+            # so insert the support tile before Source code instead.
+            tile = (
+                "              ListTile(\n"
+                "                title: const Text('Help / Report a bug'),\n"
+                "                subtitle: const Text('Telegram @Arcade2028'),\n"
+                "                trailing: const Icon(Icons.send_rounded),\n"
+                "                onTap: () async {\n"
+                "                  await UriUtils.tryLaunch(Uri.parse(Constants.telegramChannelUrl));\n"
+                "                },\n"
+                "              ),\n"
+            )
+            anchor = "              ListTile(\n                title: Text(t.pages.about.sourceCode),"
+            if anchor not in text:
+                fail("about reportProblem tile anchor not found")
+            text = text.replace(anchor, tile + anchor, 1)
+    for key in ("termsAndConditions", "privacyPolicy"):
         text, n = re.subn(
             r"              ListTile\(\n                title: Text\(t\.pages\.about\." + key + r"\),.*?\n              \),\n",
             "", text, count=1, flags=re.S)
@@ -429,6 +486,31 @@ def main() -> None:
     if n != 1 and "betaUpdates" in text:
         fail("about betaUpdates tile anchor not found")
     about.write_text(text, encoding="utf-8")
+
+    # Bug report destinations: GC Telegram + local save only. Drop the
+    # Hiddify Sentry upload, bug@hiddify.com email and GitHub issue options
+    # from the crash/report dialog picker (2026-12-20).
+    crash = fork / "lib/features/crash_report/widget/crash_report_dialog.dart"
+    text = crash.read_text(encoding="utf-8")
+    for old in (
+        "            if (DiagnosticsSender.available)\n"
+        "              (channel: ReportChannel.hiddify, icon: Icons.cloud_upload_outlined, label: 'Hiddify'),\n",
+        "            (channel: ReportChannel.email, icon: Icons.mail_outline_rounded, label: r.email),\n",
+        "            (channel: ReportChannel.github, icon: Icons.code_rounded, label: 'GitHub'),\n",
+    ):
+        if old in text:
+            text = text.replace(old, "", 1)
+        elif "ReportChannel.email, icon" in text or "label: 'Hiddify'" in text:
+            fail("crash report destination anchor not found")
+    crash.write_text(text, encoding="utf-8")
+
+    # Config-editor protocol doc links: sing-box docs, never hiddify.com.
+    replace(
+        fork / "lib/features/profile/config_editor/model/field_docs.dart",
+        "_ => Uri.parse('https://hiddify.com/${persian ? 'fa/' : ''}core/$doc/'),",
+        "_ => Uri.parse('https://sing-box.sagernet.org/$doc/'),",
+        required=False,
+    )
 
     # Proxy list/card: hide protocol/setup type, disable proxy-info (config) view.
     for rel in (
@@ -496,6 +578,37 @@ def main() -> None:
         fail("server IP slot remains in active_proxy_card.dart")
     active_card.write_text(text, encoding="utf-8")
 
+    # Activation-code-only (2026-12-20): no in-app route may add an external
+    # profile. Neutralize the add-profile sheets at the source so deep
+    # links, the home widget, shortcut paste, opened config files and any
+    # leftover button all become no-ops. Subscription sync of the imported
+    # profile is untouched.
+    sheets = fork / "lib/core/router/bottom_sheets/bottom_sheets_notifier.dart"
+    text = sheets.read_text(encoding="utf-8")
+    if "GC: add-profile disabled" not in text:
+        for old in (
+            "import 'package:hiddify/core/localization/translations.dart';\n",
+            "import 'package:hiddify/core/router/dialog/dialog_notifier.dart';\n",
+            "import 'package:hiddify/features/profile/add/add_profile_modal.dart';\n",
+            "import 'package:hiddify/utils/link_parsers.dart';\n",
+        ):
+            if old not in text:
+                fail(f"add-profile import anchor not found: {old[:50]}")
+            text = text.replace(old, "", 1)
+        start = text.index("  /// The host the deep link would actually fetch from")
+        end = text.index("  Future<void> showProfilesOverview()")
+        text = text[:start] + (
+            "  // GC: add-profile disabled — activation code only.\n"
+            "  Future<void> showAddProfile({String? url, bool triggeredByDeepLink = false, bool paste = false}) async {}\n"
+            "\n"
+            "  // GC: add-profile disabled — activation code only.\n"
+            "  Future<void> showAddProfileFiles(List<ProfileFile> files) async {}\n"
+            "\n"
+        ) + text[end:]
+        sheets.write_text(text, encoding="utf-8")
+    if "AddProfileModal" in sheets.read_text(encoding="utf-8"):
+        fail("add-profile modal surface remains")
+
     # Deep links must not add profiles after activation either.
     routing = fork / "lib/core/router/go_router/routing_config_notifier.dart"
     text = routing.read_text(encoding="utf-8")
@@ -511,7 +624,7 @@ def main() -> None:
     )
     if "showAddProfile(url: url" in text:
         fail("deep-link add-profile surface remains")
-    # No profile (e.g. key deleted) -> back to the activation/link entry screen,
+    # No profile (e.g. profile deleted) -> back to the activation-code entry,
     # never an empty home where outside keys could be added.
     text = text.replace(
         """    final bool showProfilesAction;
@@ -550,7 +663,7 @@ def main() -> None:
     if "hasAnyProfile == false) {\n          return '/intro';" not in text:
         fail("no-profile redirect anchor not found")
     # Expired / out-of-traffic / long-broken subscription also returns to the
-    # activation screen so a fresh link or code can be entered.
+    # activation screen so a fresh activation code can be entered.
     if "gcNeedsActivation" not in text:
         text = text.replace(
             "import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';",
@@ -735,15 +848,20 @@ def main() -> None:
         "shape: BoxShape.circle, "
         "gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, "
         "colors: [buttonColor, Color.lerp(buttonColor, const Color(0xFF7C4DFF), .4)!]), "
-        "border: Border.all(color: buttonColor.withValues(alpha: .25), width: 10), "
+        "border: Border.all(color: buttonColor.withValues(alpha: .25), width: 3), "
         "boxShadow: [BoxShadow(color: buttonColor.withValues(alpha: .35), blurRadius: 24, offset: const Offset(0, 10))]), "
-        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 62))),"
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 38))),"
     )
     old_face = (
         "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : "
         "Padding(padding: const EdgeInsets.all(14), child: ClipOval(child: "
         "Image.asset('assets/images/gc-logo.png', fit: BoxFit.cover))),"
     )
+    # Migrate the earlier larger Design B face (62dp icon, 10dp ring).
+    text = text.replace("width: 10), boxShadow:", "width: 3), boxShadow:")
+    text = text.replace(
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 62)))",
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 38)))")
     if old_face in text:
         text = text.replace(old_face, gc_face, 1)
     elif gc_face not in text:
@@ -834,10 +952,130 @@ def main() -> None:
             fail(f"profile tile Design B anchor not found: {old[:50]}")
     tile.write_text(text, encoding="utf-8")
 
+
+    # 4h. Approved GC design (2026-12-20): bottom nav Home / Usage /
+    # Settings (mobile), GC home + usage pages, small connect circle,
+    # English-only. Desktop branches stay upstream.
+    btn = fork / "lib/features/home/widget/connection_button.dart"
+    replace(btn, "static const _size = 148.0;", "static const _size = 92.0;")
+
+    router = fork / "lib/core/router/go_router/routing_config_notifier.dart"
+    text = router.read_text(encoding="utf-8")
+    if "gc_pages.dart" not in text:
+        text = text.replace(
+            "import 'package:hiddify/features/home/widget/home_page.dart';",
+            "import 'package:hiddify/features/activation/gc_pages.dart';\n"
+            "import 'package:hiddify/features/home/widget/home_page.dart';",
+            1,
+        )
+    text = text.replace("['home', 'settings'][index]", "['home', 'usage', 'settings'][index]", 1)
+    text = text.replace("['home', 'settings'].indexOf(name)", "['home', 'usage', 'settings'].indexOf(name)", 1)
+    text = text.replace(
+        "builder: (_, _) => FocusScope(node: branchesScope['home'], child: const HomePage()),",
+        "builder: (_, _) => FocusScope(node: branchesScope['home'], child: const GcHomePage()),",
+        1,
+    )
+    if "GcUsagePage" not in text:
+        anchor = "            if (showProfilesAction)\n"
+        usage_branch = (
+            "            if (isMobileBreakpoint)\n"
+            "              StatefulShellBranch(\n"
+            "                routes: <GoRoute>[\n"
+            "                  GoRoute(\n"
+            "                    name: 'usage',\n"
+            "                    path: '/usage',\n"
+            "                    builder: (_, _) => const GcUsagePage(),\n"
+            "                  ),\n"
+            "                ],\n"
+            "              ),\n"
+        )
+        if anchor not in text:
+            fail("usage branch anchor not found")
+        text = text.replace(anchor, usage_branch + anchor, 1)
+    router.write_text(text, encoding="utf-8")
+
+    adaptive = fork / "lib/core/router/adaptive_layout/my_adaptive_layout.dart"
+    text = adaptive.read_text(encoding="utf-8")
+    text = text.replace(
+        "selectedIndex: navigationShell.currentIndex <= 1 ? navigationShell.currentIndex : 0,",
+        "selectedIndex: navigationShell.currentIndex <= 2 ? navigationShell.currentIndex : 0,",
+        1,
+    )
+    text = text.replace("const ShellRouteAction(Icons.data_usage_rounded, 'Usage')",
+                        "ShellRouteAction(Icons.data_usage_rounded, 'Usage')")
+    if "'Usage'" not in text:
+        text = text.replace(
+            "    ShellRouteAction(Icons.power_settings_new_rounded, t.pages.home.title),",
+            "    ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? 'Home' : t.pages.home.title),\n"
+            "    if (isMobileBreakpoint) ShellRouteAction(Icons.data_usage_rounded, 'Usage'),",
+            1,
+        )
+        text = text.replace(
+            "    ShellRouteAction(Icons.settings_rounded, t.pages.settings.title),",
+            "    ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? 'Settings' : t.pages.settings.title),",
+            1,
+        )
+    adaptive.write_text(text, encoding="utf-8")
+
+    # Settings GC cards: Theme, Update server, Per-app proxy, Auto-connect,
+    # Help, footer — above the upstream sections, which stay reachable.
+    settings = fork / "lib/features/settings/overview/settings_page.dart"
+    text = settings.read_text(encoding="utf-8")
+    if "gc_pages.dart" not in text:
+        text = text.replace(
+            "import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';",
+            "import 'package:hiddify/features/activation/gc_pages.dart';\n"
+            "import 'package:hiddify/features/common/general_pref_tiles.dart';\n"
+            "import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';",
+            1,
+        )
+    if "GcAutoConnectTile" not in text:
+        anchor = (
+            "          SettingsSection(\n"
+            "            title: 'New activation code',\n"
+            "            icon: Icons.key_rounded,\n"
+            "            subtitle: const Text('Enter a new activation code'),\n"
+            "            onTap: () => context.go('/intro?replace=1'),\n"
+            "          ),\n"
+        )
+        tiles = anchor + (
+            "          const ThemeModePrefTile(),\n"
+            "          const GcUpdateServerTile(),\n"
+            "          SettingsSection(\n"
+            "            title: 'Per-app proxy',\n"
+            "            icon: Icons.apps_rounded,\n"
+            "            subtitle: const Text('Choose apps to include or exclude'),\n"
+            "            namedLocation: context.namedLocation('routingOptions'),\n"
+            "          ),\n"
+            "          const GcAutoConnectTile(),\n"
+            "          SettingsSection(\n"
+            "            title: 'Help / Report a bug',\n"
+            "            icon: Icons.send_rounded,\n"
+            "            subtitle: const Text('Telegram @Arcade2028'),\n"
+            "            onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),\n"
+            "          ),\n"
+        )
+        if anchor not in text:
+            fail("settings GC tiles anchor not found")
+        text = text.replace(anchor, tiles, 1)
+    if "GcSettingsFooter" not in text:
+        anchor = (
+            "            SettingsSection(\n"
+            "              title: t.pages.about.title,\n"
+            "              icon: Icons.info_rounded,\n"
+            "              namedLocation: context.namedLocation('about'),\n"
+            "            ),\n"
+            "          ],\n"
+        )
+        if anchor not in text:
+            fail("settings footer anchor not found")
+        text = text.replace(anchor, anchor + "          const GcSettingsFooter(),\n", 1)
+    settings.write_text(text, encoding="utf-8")
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)
-    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart"):
+    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart", "gc_pages.dart"):
         src = ROOT / "app-patch" / name
         if not src.is_file():
             fail(f"missing {src}")

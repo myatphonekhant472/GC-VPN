@@ -448,6 +448,50 @@ def main() -> None:
         )
     if "hasAnyProfile == false) {\n          return '/intro';" not in text:
         fail("no-profile redirect anchor not found")
+    # Expired / out-of-traffic / long-broken subscription also returns to the
+    # activation screen so a fresh link or code can be entered.
+    if "gcNeedsActivation" not in text:
+        text = text.replace(
+            "import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';",
+            "import 'package:hiddify/core/preferences/preferences_provider.dart';\n"
+            "import 'package:hiddify/features/profile/model/profile_entity.dart';\n"
+            "import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';\n"
+            "import 'package:hiddify/features/profile/notifier/profiles_update_notifier.dart';",
+            1,
+        )
+        text = text.replace(
+            "    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value;",
+            """    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value;
+    final gcActive = ref.watch(activeProfileProvider).value;
+    var gcProfileInvalid = false;
+    if (gcActive is RemoteProfileEntity) {
+      final info = gcActive.subInfo;
+      if (info != null &&
+          ((info.isExpired && !info.hasNoExpiry) || (info.total > 0 && info.consumption >= info.total))) {
+        gcProfileInvalid = true;
+      }
+      final prefs = ref.watch(sharedPreferencesProvider).value;
+      if (prefs != null) {
+        final since = ForegroundProfilesUpdateNotifier.readFailingSince(prefs)[gcActive.id];
+        if (since != null &&
+            DateTime.now().difference(since) >= const Duration(days: 1) &&
+            !gcActive.lastUpdate.isAfter(since)) {
+          gcProfileInvalid = true;
+        }
+      }
+    }
+    final gcNeedsActivation = hasAnyProfile == false || gcProfileInvalid;""",
+            1,
+        )
+        text = text.replace("if (hasAnyProfile == false) return null;", "if (gcNeedsActivation) return null;", 1)
+        text = text.replace(
+            "} else if (hasAnyProfile == false) {\n          return '/intro';",
+            "} else if (gcNeedsActivation) {\n          return '/intro';",
+            1,
+        )
+        if "gcNeedsActivation" not in text:
+            fail("expired-profile redirect anchor not found")
+    routing.write_text(text, encoding="utf-8")
     routing.write_text(text, encoding="utf-8")
 
     # 5. Activation feature source

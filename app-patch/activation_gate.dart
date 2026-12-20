@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
 import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
+import 'package:hiddify/features/profile/overview/profiles_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -52,6 +53,12 @@ class _ActivationGateState extends ConsumerState<ActivationGate> {
   Future<bool> _importAndOpen(String config) async {
     await ref.read(addProfileNotifierProvider.notifier).addClipboard(config);
     if (ref.read(addProfileNotifierProvider).hasError) return false;
+    // Replace any expired/broken profile left from before.
+    final profiles = ref.read(profilesNotifierProvider).value ?? const [];
+    final stale = profiles.where((profile) => !profile.active).toList();
+    if (stale.isNotEmpty) {
+      await ref.read(profilesNotifierProvider.notifier).deleteProfiles(stale);
+    }
     await ref.read(Preferences.introCompleted.notifier).update(true);
     if (mounted) context.go('/home');
     return true;

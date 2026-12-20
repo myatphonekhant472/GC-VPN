@@ -151,6 +151,76 @@ def main() -> None:
     ):
         replace(constants, old, new)
 
+    # 4d. In-app title and connect-button logo. The home title comes from the
+    # translation files (not Constants.appName), and the connect button draws
+    # the Hi mark from hard-coded paths in its painter, so replacing
+    # logo.svg alone leaves both showing Hiddify.
+    for translation in (fork / "assets/translations").glob("*.i18n.json"):
+        text = translation.read_text(encoding="utf-8")
+        updated = re.sub(r'"appTitle": "[^"]*"', f'"appTitle": "{APP_NAME}"', text)
+        if updated != text:
+            translation.write_text(updated, encoding="utf-8")
+
+    painter = fork / "lib/features/home/widget/eclipse_button_painter.dart"
+    text = painter.read_text(encoding="utf-8")
+    gc_paint_logo = '''void _paintLogo(Canvas c, Rect r, {required Color color, List<_Part>? parts, Color? ghost}) {
+  c.save();
+  c.translate(r.left, r.top);
+  c.scale(r.width / 64);
+  final fill = parts == null
+      ? 1.0
+      : parts.map((part) => part.fill * part.opacity).reduce((a, b) => a + b) / parts.length;
+  if (fill < 1) c.clipRect(Rect.fromLTRB(-2, 62 - fill * 58, 66, 66));
+  final shield = Path()
+    ..moveTo(32, 4)
+    ..lineTo(54, 12)
+    ..lineTo(54, 30)
+    ..cubicTo(54, 45, 45, 55, 32, 61)
+    ..cubicTo(19, 55, 10, 45, 10, 30)
+    ..lineTo(10, 12)
+    ..close();
+  if (ghost != null) c.drawPath(shield, Paint()..color = ghost);
+  c.drawPath(
+    shield,
+    Paint()
+      ..shader = ui.Gradient.linear(
+        const Offset(10, 4),
+        const Offset(54, 61),
+        [const Color(0xFF2E7CF6).withValues(alpha: color.a), const Color(0xFF8B3DFF).withValues(alpha: color.a)],
+      ),
+  );
+  final inner = Path()
+    ..moveTo(32, 9)
+    ..lineTo(49, 15.5)
+    ..lineTo(49, 30)
+    ..cubicTo(49, 42, 42, 50, 32, 55.5)
+    ..cubicTo(22, 50, 15, 42, 15, 30)
+    ..lineTo(15, 15.5)
+    ..close();
+  c.drawPath(inner, Paint()..color = const Color(0xFF0B1220).withValues(alpha: .28 * color.a));
+  final text = TextPainter(
+    text: TextSpan(
+      text: 'GC',
+      style: TextStyle(color: Colors.white.withValues(alpha: color.a), fontSize: 17, fontWeight: FontWeight.w700),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  text.paint(c, Offset(32 - text.width / 2, 32 - text.height / 2));
+  c.restore();
+}
+'''
+    updated, n = re.subn(
+        r"void _paintLogo\(Canvas c, Rect r, \{required Color color, List<_Part>\? parts, Color\? ghost\}\) \{.*?\n\}\n",
+        gc_paint_logo,
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if n != 1 and "text: 'GC'" not in text:
+        fail("connect-button logo painter anchor not found")
+    if n == 1:
+        painter.write_text(updated, encoding="utf-8")
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

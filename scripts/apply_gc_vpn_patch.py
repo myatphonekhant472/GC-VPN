@@ -427,6 +427,31 @@ def main() -> None:
             fail(f"proxy-info surface remains in {rel}")
         path.write_text(text, encoding="utf-8")
 
+    # Home: no "tap the profile to switch profiles" hint (customers have one
+    # key and cannot switch profiles), and no masked server IP in the
+    # active-proxy card (setup detail customers should not see).
+    home_page = fork / "lib/features/home/widget/home_page.dart"
+    text = home_page.read_text(encoding="utf-8")
+    text = text.replace(
+        "import 'package:hiddify/features/home/widget/switch_profile_hint.dart';\n", "")
+    text = text.replace(
+        "                              const SliverToBoxAdapter(child: SwitchProfileHint()),\n", "")
+    if "SwitchProfileHint" in text:
+        fail("switch-profile hint remains in home_page.dart")
+    home_page.write_text(text, encoding="utf-8")
+
+    active_card = fork / "lib/features/proxy/active/active_proxy_card.dart"
+    text = active_card.read_text(encoding="utf-8")
+    text = text.replace(
+        "_IpSlot(connected ? server : null, boneWidth: 64, isFinal: card.chain.isUnblocker(), onLongPress: urlTest),",
+        "const SizedBox.shrink(),")
+    text = text.replace(
+        "_ => _IpSlot(status == StepStatus.connected ? hop : null, boneWidth: 64, isFinal: card.chain.isExtraSecurity()),",
+        "_ => const SizedBox.shrink(),")
+    if "_IpSlot(" in text.split("class _IpSlot")[0]:
+        fail("server IP slot remains in active_proxy_card.dart")
+    active_card.write_text(text, encoding="utf-8")
+
     # Deep links must not add profiles after activation either.
     routing = fork / "lib/core/router/go_router/routing_config_notifier.dart"
     text = routing.read_text(encoding="utf-8")

@@ -30,6 +30,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 import http.cookiejar
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB_PATH = os.environ.get("GC_DB_PATH", os.path.join(os.path.dirname(__file__), "gc_vpn.db"))
@@ -218,8 +219,19 @@ def activate(code: str, device_id: str):
 #   GC_PANEL_TOKEN     API token (preferred, Panel Settings > Security)
 #   GC_PANEL_USERNAME / GC_PANEL_PASSWORD   session login fallback
 # Supports newer clients/* API and legacy inbounds/updateClient API.
+PANEL_TIMEOUT = 8  # seconds per panel HTTP call; keep total well under CF limits
+
+
 class PanelError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def log_panel_error(action, error):
+    """Stderr log for docker logs. Message only: never URL/token/key."""
+    print(f"panel sync error [{action}]: {type(error).__name__}: {error}",
+          file=sys.stderr, flush=True)
 
 
 def panel_configured() -> bool:
@@ -255,23 +267,28 @@ class PanelClient:
             headers["Authorization"] = "Bearer " + self.token
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with self.opener.open(req, timeout=15) as resp:
+            with self.opener.open(req, timeout=PANEL_TIMEOUT) as resp:
                 body = resp.read().decode("utf-8", "replace")
                 status = resp.status
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "replace") if e.fp else ""
+            try:
+                body = e.read().decode("utf-8", "replace") if e.fp else ""
+            except Exception:
+                body = ""
             status = e.code
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             raise PanelError(f"panel မဆက်သွယ်နိုင်ပါ ({type(e).__name__})") from e
         if raw:
             return status, body
         try:
             parsed = json.loads(body) if body else {}
         except ValueError:
-            raise PanelError(f"panel response မမှန်ပါ (HTTP {status})")
+            raise PanelError(f"panel response မမှန်ပါ (HTTP {status})", status=status)
+        if not isinstance(parsed, dict):
+            raise PanelError(f"panel response မမှန်ပါ (HTTP {status})", status=status)
         if status >= 400 or parsed.get("success") is False:
             msg = str(parsed.get("msg") or f"HTTP {status}")[:200]
-            raise PanelError(f"panel error: {msg}")
+            raise PanelError(f"panel error: {msg}", status=status)
         return parsed
 
     def _login(self):
@@ -292,11 +309,11 @@ class PanelClient:
             req = urllib.request.Request(url, data=data, method="POST", headers={
                 "Content-Type": "application/json", "X-CSRF-Token": csrf})
             try:
-                with self.opener.open(req, timeout=15) as resp:
+                with self.opener.open(req, timeout=PANEL_TIMEOUT) as resp:
                     parsed = json.loads(resp.read().decode("utf-8", "replace") or "{}")
-            except (urllib.error.URLError, OSError, ValueError) as e:
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
                 raise PanelError("panel login မအောင်မြင်ပါ") from e
-            if parsed.get("success") is False:
+            if not isinstance(parsed, dict) or parsed.get("success") is False:
                 raise PanelError("panel login မအောင်မြင်ပါ (username/password စစ်ပါ)")
         else:
             parsed = self._request("POST", "/login",
@@ -320,8 +337,12 @@ class PanelClient:
                 return dict(client), None, "clients"
             if isinstance(obj, dict) and obj.get("email"):
                 return dict(obj), None, "clients"
-        except PanelError:
-            pass  # fall through to legacy API
+        except PanelError as e:
+            # Only old panels (no clients/* API) fall through to legacy.
+            # Timeout/connect/auth errors must surface at once, not retry
+            # into a second long call that pushes past Cloudflare limits.
+            if e.status not in (404, 405) and "not found" not in str(e).lower():
+                raise
         obj = self._api("GET", "/panel/api/inbounds/list").get("obj") or []
         for inbound in obj if isinstance(obj, list) else []:
             settings = inbound.get("settings") or {}
@@ -518,7 +539,7 @@ def _login_page(error=""):
 <button>ဝင်မယ် (Login)</button></form>""")
 
 
-def _dashboard_page(session, notice=""):
+def _dashboard_page(session, notice="", error=False):
     csrf = csrf_token(session)
     now = int(time.time())
     cards = []
@@ -559,7 +580,8 @@ def _dashboard_page(session, notice=""):
  onsubmit="return confirm('ဒီ customer ကို ပိတ်မှာ သေချာလား?')">
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
 <button class="small danger">Revoke</button></form></div>""")
-    note = f"<p class=ok>{html.escape(notice)}</p>" if notice else ""
+    note = (f"<p class={'err' if error else 'ok'}>{html.escape(notice)}</p>"
+            if notice else "")
     if panel_configured():
         note += "<p class=ok>3x-ui sync: ချိတ်ထားပါတယ် — Extend/Revoke က panel ပါ လိုက်ပြောင်းပါမယ်။</p>"
     else:
@@ -685,6 +707,19 @@ class Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in parsed.items()}
 
     def do_GET(self):
+        try:
+            self._do_get()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa: BLE001 - return a page, never drop
+            print(f"handler error [GET]: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
+            try:
+                self._html(200, _login_page("အမှားတစ်ခုဖြစ်သွားပါတယ်။ ပြန် load လုပ်ကြည့်ပါ။"))
+            except Exception:
+                pass
+
+    def _do_get(self):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self._json(200, {"ok": True})
@@ -699,6 +734,31 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not_found"})
 
     def do_POST(self):
+        try:
+            self._do_post()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa: BLE001 - return a page, never drop
+            print(f"handler error [POST]: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
+            try:
+                if urllib.parse.urlparse(self.path).path.startswith("/admin"):
+                    session = self._session()
+                    if session:
+                        self._html(200, _dashboard_page(
+                            session,
+                            "အမှားတစ်ခုဖြစ်သွားပါတယ် — panel ဆက်သွယ်မှု စစ်ပြီး "
+                            "ပြန်ကြိုးစားပါ။ (docker logs မှာ အသေးစိတ်ရှိပါတယ်)",
+                            error=True))
+                    else:
+                        self._html(200, _login_page(
+                            "အမှားတစ်ခုဖြစ်သွားပါတယ်။ ပြန်ကြိုးစားပါ။"))
+                else:
+                    self._json(500, {"error": "internal"})
+            except Exception:
+                pass
+
+    def _do_post(self):
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/admin/"):
             return self._admin_post(path)
@@ -754,9 +814,10 @@ class Handler(BaseHTTPRequestHandler):
                         _set_panel_sync(row_id, "disabled in 3x-ui")
                         notice += " 3x-ui client လည်း ပိတ်ပြီးပါပြီ။"
                     except PanelError as e:
+                        log_panel_error("revoke", e)
                         _set_panel_sync(row_id, "revoke sync failed")
-                        return self._html(502, _dashboard_page(session,
-                            f"Backend revoke ပြီးပါပြီ၊ ဒါပေမယ့် 3x-ui ပိတ်တာ မအောင်မြင်ပါ: {e}"))
+                        return self._html(200, _dashboard_page(session,
+                            f"Backend revoke ပြီးပါပြီ၊ ဒါပေမယ့် 3x-ui ပိတ်တာ မအောင်မြင်ပါ: {e}", error=True))
             elif path == "/admin/resync":
                 row = _row(row_id)
                 if row is None:
@@ -764,15 +825,16 @@ class Handler(BaseHTTPRequestHandler):
                 email = form.get("panel_email", "").strip() or row["panel_email"] or row["customer"]
                 client = panel_client()
                 if not client:
-                    return self._html(502, _dashboard_page(session,
-                        "3x-ui sync မချိတ်ရသေးပါ — gc-admin panel-setup အရင် run ပါ။"))
+                    return self._html(200, _dashboard_page(session,
+                        "3x-ui sync မချိတ်ရသေးပါ — gc-admin panel-setup အရင် run ပါ။", error=True))
                 try:
                     client.update_client(email, expiry_ms=row["expires_at"] * 1000,
                                          enable=not row["revoked"])
                 except PanelError as e:
+                    log_panel_error("resync", e)
                     _set_panel_sync(row_id, "resync failed")
-                    return self._html(502, _dashboard_page(session,
-                        f"Resync မအောင်မြင်ပါ (backend မပြောင်းထားပါ): {e}"))
+                    return self._html(200, _dashboard_page(session,
+                        f"Resync မအောင်မြင်ပါ (backend မပြောင်းထားပါ): {e}", error=True))
                 _set_panel_email(row_id, email)
                 _set_panel_sync(row_id, "synced")
                 notice = "Backend expiry ကို 3x-ui ဆီ resync လုပ်ပြီးပါပြီ (ရက် ထပ်မတိုးထားပါ)။"
@@ -795,9 +857,10 @@ class Handler(BaseHTTPRequestHandler):
                         if form.get("reset_traffic"):
                             client.reset_traffic(row["panel_email"])
                     except PanelError as e:
+                        log_panel_error("extend", e)
                         _set_panel_sync(row_id, "extend sync failed")
-                        return self._html(502, _dashboard_page(session,
-                            f"3x-ui တိုးတာ မအောင်မြင်လို့ backend လည်း မတိုးထားပါ: {e}"))
+                        return self._html(200, _dashboard_page(session,
+                            f"3x-ui တိုးတာ မအောင်မြင်လို့ backend လည်း မတိုးထားပါ: {e}", error=True))
                     _set_panel_sync(row_id, "synced")
                 extend_by_id(row_id, days)
                 notice = f"{days} ရက် တိုးပြီးပါပြီ။"
@@ -842,8 +905,9 @@ class Handler(BaseHTTPRequestHandler):
                                      enable=True)
                 sync = "synced"
             except PanelError as e:
-                return self._html(502, _dashboard_page(session,
-                    f"Code မထုတ်ထားပါ — 3x-ui sync မအောင်မြင်ပါ: {e}"))
+                log_panel_error("create", e)
+                return self._html(200, _dashboard_page(session,
+                    f"Code မထုတ်ထားပါ — 3x-ui sync မအောင်မြင်ပါ: {e}", error=True))
         elif panel_email and protocol == "vless":
             sync = "panel not configured"
         code = create_code(customer, protocol, key, days, devices, plan,

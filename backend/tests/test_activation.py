@@ -234,7 +234,10 @@ class PanelSyncTest(AdminTest):
         self.fake.fail = True
         status, _, page = self.req("POST", "/admin/extend",
             {"csrf": csrf, "id": row["id"], "days": 30}, cookie)
-        self.assertEqual(status, 502)
+        # 200 + error page, never 502: Cloudflare replaces origin 502
+        # with its own Bad gateway page, hiding the Burmese error.
+        self.assertEqual(status, 200)
+        self.assertIn("mock panel down", page)
         after = [r for r in g.list_customers() if r["id"] == row["id"]][0]
         self.assertEqual(after["expires_at"], row["expires_at"])
         self.assertEqual(after["panel_sync"], "extend sync failed")
@@ -354,3 +357,72 @@ class ResyncTest(AdminTest):
         self.assertEqual(status, 200)
         self.assertIn("Resync", page)
         self.assertEqual(self.fake.calls, [])  # nothing pushed to panel
+
+
+class PanelFailurePageTest(AdminTest):
+    """Panel timeout/connect/unexpected errors -> Burmese error page (200),
+    never a dropped connection or origin 502; healthz keeps working."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = g.panel_client
+
+    def tearDown(self):
+        g.panel_client = self.old
+
+    def _row(self, name):
+        g.create_code(name, "vless", DUMMY_VLESS, 30, 1, "Basic",
+                      panel_email=name.lower(), panel_sync="synced")
+        return [r for r in g.list_customers() if r["customer"] == name][0]
+
+    def test_resync_panel_timeout_returns_error_page(self):
+        class SlowPanel:
+            def update_client(self, *a, **k):
+                raise g.PanelError("panel မဆက်သွယ်နိုင်ပါ (TimeoutError)")
+        g.panel_client = lambda: SlowPanel()
+        row = self._row("TimeoutUser")
+        cookie = self.login(); csrf, _ = self.csrf(cookie)
+        status, _, page = self.req("POST", "/admin/resync",
+            {"csrf": csrf, "id": row["id"], "panel_email": "timeoutuser"}, cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("Resync မအောင်မြင်ပါ", page)
+        self.assertEqual(self.req("GET", "/healthz")[0], 200)
+
+    def test_extend_unexpected_exception_returns_error_page(self):
+        class BoomPanel:
+            def update_client(self, *a, **k):
+                raise RuntimeError("boom-secret-should-not-render")
+            def reset_traffic(self, *a, **k):
+                raise RuntimeError("boom")
+        g.panel_client = lambda: BoomPanel()
+        row = self._row("BoomUser")
+        cookie = self.login(); csrf, _ = self.csrf(cookie)
+        status, _, page = self.req("POST", "/admin/extend",
+            {"csrf": csrf, "id": row["id"], "days": 30}, cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("အမှားတစ်ခုဖြစ်သွားပါတယ်", page)
+        self.assertNotIn("boom-secret-should-not-render", page)
+        after = [r for r in g.list_customers() if r["id"] == row["id"]][0]
+        self.assertEqual(after["expires_at"], row["expires_at"])
+        self.assertEqual(self.req("GET", "/healthz")[0], 200)
+
+    def test_panel_request_timeout_is_panel_error_with_short_timeout(self):
+        os.environ["GC_PANEL_URL"] = "https://panel.example.invalid/secret"
+        os.environ["GC_PANEL_TOKEN"] = "dummy-token"
+        try:
+            client = g.PanelClient()
+            seen = {}
+            class FakeOpener:
+                def open(self, req, timeout=None):
+                    seen["timeout"] = timeout
+                    raise TimeoutError("timed out")
+            client.opener = FakeOpener()
+            with self.assertRaises(g.PanelError):
+                client._request("GET", "/panel/api/clients/get/x")
+            self.assertLessEqual(seen["timeout"], 10)
+            # Timeout must not fall through to a second legacy call.
+            with self.assertRaises(g.PanelError):
+                client.get_client("x")
+        finally:
+            os.environ.pop("GC_PANEL_URL", None)
+            os.environ.pop("GC_PANEL_TOKEN", None)

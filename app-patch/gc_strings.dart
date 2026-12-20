@@ -1,0 +1,119 @@
+// GC VPN UI strings — English + Myanmar (Myat, 2026-12-20).
+// GC-owned surfaces only; upstream pages use the upstream `my` locale
+// (partial — untranslated keys fall back to English via slang).
+// Brand/technical terms (GC VPN, Singapore, Pi-hole, Telegram, GB, ms)
+// stay in English in both languages.
+import 'package:material_ui/material_ui.dart';
+
+class GcStrings {
+  const GcStrings(this.my);
+  final bool my;
+
+  factory GcStrings.of(BuildContext context) =>
+      GcStrings(Localizations.localeOf(context).languageCode == 'my');
+
+  String _t(String en, String myText) => my ? myText : en;
+
+  // Bottom navigation
+  String get navHome => _t('Home', 'ပင်မ');
+  String get navUsage => _t('Usage', 'အသုံးပြုမှု');
+  String get navSettings => _t('Settings', 'ဆက်တင်');
+
+  // Home status
+  String get connected => _t('Connected', 'ချိတ်ဆက်ပြီး');
+  String get disconnected => _t('Disconnected', 'မချိတ်ဆက်ရသေး');
+  String get connecting => _t('Connecting…', 'ချိတ်ဆက်နေပါတယ်…');
+  String get disconnecting => _t('Disconnecting…', 'ဖြတ်နေပါတယ်…');
+  String get noServer => _t('No available server', 'Server မရှိပါ');
+  String get connectionFailed => _t('Connection failed', 'ချိတ်ဆက်၍ မရပါ');
+  String get secure => _t('Secure', 'လုံခြုံပါတယ်');
+  String get tapToConnect => _t('Tap to connect', 'ချိတ်ဆက်ရန် နှိပ်ပါ');
+
+  // Plan card / Usage
+  String planName(String? plan) => plan == null || plan.isEmpty
+      ? _t('GC VPN Plan', 'GC VPN အစီအစဉ်')
+      : _t('$plan Plan', '$plan အစီအစဉ်');
+  String get active => _t('Active', 'အသုံးပြုနိုင်');
+  String get expired => _t('Expired', 'သက်တမ်းကုန်');
+  String gbUsed(String used, String total) =>
+      _t('$used GB used / $total GB', '$used GB သုံးပြီး / $total GB');
+  String gbRemaining(String remaining) =>
+      _t('$remaining GB remaining', '$remaining GB ကျန်သေးသည်');
+  String expires(String date) => _t('Expires: $date', 'သက်တမ်းကုန်ရက်: $date');
+  String expiresDays(String date, int days) => _t(
+        'Expires: $date ($days days left)',
+        'သက်တမ်းကုန်ရက်: $date ($days ရက် ကျန်သေးသည်)',
+      );
+  String get singaporeServer => _t('Singapore server', 'Singapore server');
+  String get usageTitle => _t('Usage', 'အသုံးပြုမှု');
+  String get server => _t('Server', 'Server');
+  String get serverLine => _t(
+        'Singapore • Pi-hole (fewer ads)',
+        'Singapore • Pi-hole (ကြော်ငြာ လျော့နည်းစေသည်)',
+      );
+  String lastUpdated(String date) =>
+      _t('Last updated: $date', 'နောက်ဆုံး update: $date');
+
+  // Settings GC tiles
+  String get language => _t('Language', 'ဘာသာစကား');
+  String get newCode => _t('New activation code', 'Activation code အသစ်');
+  String get newCodeSub =>
+      _t('Enter a new activation code', 'Activation code အသစ် ထည့်ရန်');
+  String get perApp => _t('Per-app proxy', 'Per-app proxy');
+  String get perAppSub => _t(
+        'Choose apps to include or exclude',
+        'App အလိုက် ပါဝင်/မပါဝင် ရွေးရန်',
+      );
+  String get autoConnect => _t('Auto-connect', 'အလိုအလျောက် ချိတ်ဆက်ရန်');
+  String get autoConnectSub => _t(
+        'Connect automatically when the app opens',
+        'App ဖွင့်လိုက်သည်နှင့် အလိုအလျောက် ချိတ်ဆက်မည်',
+      );
+  String get updateServer => _t('Update server', 'Server update လုပ်ရန်');
+  String get updateServerSub =>
+      _t('Refresh your server config', 'Server config ကို အသစ်ပြန်ယူရန်');
+  String get help => _t('Help / Report a bug', 'အကူအညီ / Bug report ရန်');
+  String get footerLine => _t(
+        'Singapore • Pi-hole • Fewer ads',
+        'Singapore • Pi-hole • ကြော်ငြာ လျော့နည်း',
+      );
+
+  // Activation screen
+  String get activationHeading => _t(
+        'Enter your activation code to get started',
+        'စတင်အသုံးပြုရန် activation code ထည့်ပါ',
+      );
+  String get getStarted => _t('Get Started', 'စတင်အသုံးပြုမည်');
+  String get noCode => _t("Don't have a code?", 'Code မရှိသေးဘူးလား?');
+  String get linkKeyError => _t(
+        'That is a link/key. Please enter the activation code from GC IT Solutions.',
+        'ဒါက link/key ဖြစ်နေပါသည်။ GC IT Solutions မှ ပေးသော activation code ကိုသာ ထည့်ပါ။',
+      );
+  String get configError => _t(
+        'Could not load your config. Please contact GC IT Solutions.',
+        'Config ကို ဖွင့်၍ မရပါ။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
+      );
+
+  String activationError(String code) => switch (code) {
+        'invalid_code' => _t(
+            'Invalid code. Please check it and try again.',
+            'Code မမှန်ပါ။ ပြန်စစ်ပြီး ထပ်ကြိုးစားပါ။',
+          ),
+        'expired' => _t(
+            'Your subscription has expired. Please contact GC IT Solutions.',
+            'သက်တမ်းကုန်သွားပါပြီ။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
+          ),
+        'revoked' => _t(
+            'This code has been disabled. Please contact GC IT Solutions.',
+            'ဤ code ကို ပိတ်ထားပါသည်။ GC IT Solutions ကို ဆက်သွယ်ပါ။',
+          ),
+        'device_limit' => _t(
+            'Device limit reached.',
+            'Device အရေအတွက် ပြည့်သွားပါပြီ။',
+          ),
+        _ => _t(
+            'No internet connection. Please try again.',
+            'Internet မရှိပါ။ ထပ်ကြိုးစားပါ။',
+          ),
+      };
+}

@@ -1,9 +1,10 @@
 // GC VPN redesigned Home / Usage pages (approved mockup 2026-12-20).
-// English-only UI. Brand gradient blue -> purple, rounded cards, small
+// English + Myanmar UI (GcStrings). Brand gradient blue -> purple, rounded cards, small
 // central connect circle (the upstream ConnectionButton, shrunk by patch).
 // No IP/protocol is shown; plan/GB/expiry come from the real profile
 // subscription info and the activation response stored in preferences.
 import 'package:go_router/go_router.dart';
+import 'package:hiddify/utils/uri_utils.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/notifier/connection_notifier.dart';
@@ -14,7 +15,11 @@ import 'package:hiddify/features/profile/notifier/profile_notifier.dart';
 import 'package:hiddify/features/proxy/active/active_proxy_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hiddify/core/localization/locale_preferences.dart';
+import 'package:hiddify/core/localization/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'gc_strings.dart';
 
 const gcBlue = Color(0xFF0B7FFF);
 const gcPurple = Color(0xFF7C4DFF);
@@ -79,6 +84,7 @@ class GcPlanCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final s = GcStrings.of(context);
     final profile = ref.watch(activeProfileProvider).value;
     final info = profile is RemoteProfileEntity ? profile.subInfo : null;
     return FutureBuilder<_PlanData>(
@@ -98,7 +104,7 @@ class GcPlanCard extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      plan == null || plan.isEmpty ? 'GC VPN Plan' : '$plan Plan',
+                      s.planName(plan),
                       style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                     ),
                   ),
@@ -109,7 +115,7 @@ class GcPlanCard extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      expired ? 'Expired' : 'Active',
+                      expired ? s.expired : s.active,
                       style: TextStyle(
                         color: expired ? theme.colorScheme.error : Colors.green,
                         fontWeight: FontWeight.w600,
@@ -121,13 +127,13 @@ class GcPlanCard extends ConsumerWidget {
               ),
               const SizedBox(height: 12),
               if (info != null && info.total > 0) ...[
-                Text('${_gb(info.consumption)} GB used / ${_gb(info.total)} GB'),
+                Text(s.gbUsed(_gb(info.consumption), _gb(info.total))),
                 const SizedBox(height: 8),
                 _progressBar(info.ratio),
                 if (detailed) ...[
                   const SizedBox(height: 8),
                   Text(
-                    '${_gb(info.remainingBW < 0 ? 0 : info.remainingBW)} GB remaining',
+                    s.gbRemaining(_gb(info.remainingBW < 0 ? 0 : info.remainingBW)),
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ],
@@ -136,13 +142,13 @@ class GcPlanCard extends ConsumerWidget {
               if (expires != null)
                 Text(
                   detailed && daysLeft != null && !expired
-                      ? 'Expires: ${_date(expires)} ($daysLeft days left)'
-                      : 'Expires: ${_date(expires)}',
+                      ? s.expiresDays(_date(expires), daysLeft)
+                      : s.expires(_date(expires)),
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 )
               else
                 Text(
-                  'Singapore server',
+                  s.singaporeServer,
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
             ],
@@ -184,19 +190,20 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = GcStrings.of(context);
     final status = ref.watch(connectionNotifierProvider).value;
     final proxy = ref.watch(activeProxyNotifierProvider).value;
     final delay = proxy?.urlTestDelay ?? 0;
     final (label, color) = switch (status) {
-      Connected() => ('Connected', Colors.green),
-      Connecting() || Waiting() || HotReloading() => ('Connecting…', gcBlue),
-      Disconnecting() => ('Disconnecting…', gcBlue),
-      NoAvailableProxies() => ('No available server', theme.colorScheme.error),
+      Connected() => (s.connected, Colors.green),
+      Connecting() || Waiting() || HotReloading() => (s.connecting, gcBlue),
+      Disconnecting() => (s.disconnecting, gcBlue),
+      NoAvailableProxies() => (s.noServer, theme.colorScheme.error),
       Disconnected(:final connectionFailure) => (
-          connectionFailure != null ? 'Connection failed' : 'Disconnected',
+          connectionFailure != null ? s.connectionFailed : s.disconnected,
           connectionFailure != null ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant,
         ),
-      null => ('Disconnected', theme.colorScheme.onSurfaceVariant),
+      null => (s.disconnected, theme.colorScheme.onSurfaceVariant),
     };
     final connected = status is Connected;
     return Scaffold(
@@ -234,8 +241,8 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
             const SizedBox(height: 4),
             Text(
               connected
-                  ? (ConnectionConst.isValidDelay(delay) ? '$delay ms • Secure' : 'Secure')
-                  : 'Tap to connect',
+                  ? (ConnectionConst.isValidDelay(delay) ? '$delay ms • ${s.secure}' : s.secure)
+                  : s.tapToConnect,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -254,13 +261,14 @@ class GcUsagePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final s = GcStrings.of(context);
     final profile = ref.watch(activeProfileProvider).value;
     return Scaffold(
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           children: [
-            Text('Usage', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+            Text(s.usageTitle, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
             const SizedBox(height: 20),
             const GcPlanCard(detailed: true),
             const SizedBox(height: 16),
@@ -269,13 +277,13 @@ class GcUsagePage extends ConsumerWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Server', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                  Text(s.server, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  const Text('Singapore • Pi-hole (fewer ads)'),
+                  Text(s.serverLine),
                   if (profile != null) ...[
                     const SizedBox(height: 4),
                     Text(
-                      'Last updated: ${_date(profile.lastUpdate)}',
+                      s.lastUpdated(_date(profile.lastUpdate)),
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                     ),
@@ -312,10 +320,11 @@ class _GcAutoConnectTileState extends State<GcAutoConnectTile> {
 
   @override
   Widget build(BuildContext context) {
+    final s = GcStrings.of(context);
     return SwitchListTile(
       secondary: const Icon(Icons.power_settings_new_rounded),
-      title: const Text('Auto-connect'),
-      subtitle: const Text('Connect automatically when the app opens'),
+      title: Text(s.autoConnect),
+      subtitle: Text(s.autoConnectSub),
       value: _enabled ?? false,
       onChanged: _enabled == null
           ? null
@@ -334,13 +343,14 @@ class GcUpdateServerTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final s = GcStrings.of(context);
     final profile = ref.watch(activeProfileProvider).value;
     if (profile is! RemoteProfileEntity) return const SizedBox.shrink();
     final updating = ref.watch(updateProfileNotifierProvider(profile.id)).isLoading;
     return ListTile(
       leading: const Icon(Icons.sync_rounded),
-      title: const Text('Update server'),
-      subtitle: const Text('Refresh your server config'),
+      title: Text(s.updateServer),
+      subtitle: Text(s.updateServerSub),
       trailing: updating
           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
           : const Icon(Icons.chevron_right_rounded),
@@ -358,6 +368,7 @@ class GcSettingsFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = GcStrings.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       child: Container(
@@ -370,10 +381,97 @@ class GcSettingsFooter extends StatelessWidget {
                 style: theme.textTheme.titleMedium
                     ?.copyWith(color: Colors.white, fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
-            const Text('Singapore • Pi-hole • Fewer ads', style: TextStyle(color: Colors.white70)),
+            Text(s.footerLine, style: const TextStyle(color: Colors.white70)),
           ],
         ),
       ),
+    );
+  }
+}
+
+
+/// Settings tile: replace the activation code (Settings replace flow).
+class GcNewCodeTile extends StatelessWidget {
+  const GcNewCodeTile({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final s = GcStrings.of(context);
+    return ListTile(
+      leading: const Icon(Icons.key_rounded),
+      title: Text(s.newCode),
+      subtitle: Text(s.newCodeSub),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => context.go('/intro?replace=1'),
+    );
+  }
+}
+
+/// Settings tile: per-app proxy (upstream app-based routing).
+class GcPerAppTile extends StatelessWidget {
+  const GcPerAppTile({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final s = GcStrings.of(context);
+    return ListTile(
+      leading: const Icon(Icons.apps_rounded),
+      title: Text(s.perApp),
+      subtitle: Text(s.perAppSub),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => context.go(context.namedLocation('routingOptions')),
+    );
+  }
+}
+
+/// Settings tile: help / bug report via Telegram.
+class GcHelpTile extends StatelessWidget {
+  const GcHelpTile({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final s = GcStrings.of(context);
+    return ListTile(
+      leading: const Icon(Icons.send_rounded),
+      title: Text(s.help),
+      subtitle: const Text('Telegram @Arcade2028'),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),
+    );
+  }
+}
+
+/// Settings tile: language — English / မြန်မာ only, persisted via the
+/// upstream locale preference so advanced pages follow the same choice.
+class GcLanguageTile extends ConsumerWidget {
+  const GcLanguageTile({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = GcStrings.of(context);
+    final locale = ref.watch(localePreferencesProvider);
+    return ListTile(
+      leading: const Icon(Icons.translate_rounded),
+      title: Text(s.language),
+      subtitle: Text(locale == AppLocale.my ? 'မြန်မာ' : 'English'),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () async {
+        final selected = await showDialog<AppLocale>(
+          context: context,
+          builder: (dialogContext) => SimpleDialog(
+            title: Text(s.language),
+            children: [
+              for (final option in const [AppLocale.en, AppLocale.my])
+                ListTile(
+                  title: Text(option == AppLocale.my ? 'မြန်မာ' : 'English'),
+                  trailing: option == locale
+                      ? const Icon(Icons.check_rounded, color: gcBlue)
+                      : null,
+                  onTap: () => Navigator.of(dialogContext).pop(option),
+                ),
+            ],
+          ),
+        );
+        if (selected != null) {
+          await ref.read(localePreferencesProvider.notifier).changeLocale(selected);
+        }
+      },
     );
   }
 }

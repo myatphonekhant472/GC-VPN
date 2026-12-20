@@ -72,3 +72,10 @@ Wire-up:
   --config-file key.txt --days 30 --devices 1 --plan Basic` → send the
   printed code to the customer → delete the temp file.
 - Renewal: `extend --customer NAME --days 30`. Cut-off: `revoke`.
+
+## Language (2026-12-20)
+
+English + Myanmar only. GC surfaces use `gc_strings.dart`; the choice
+persists in the upstream `locale` preference (default: Myanmar phone →
+Myanmar, otherwise English), so upstream advanced pages follow it via
+the upstream partial `my` locale (untranslated keys fall back to English).

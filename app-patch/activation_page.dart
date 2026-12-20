@@ -9,6 +9,7 @@ import 'package:hiddify/utils/uri_utils.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'activation_client.dart';
+import 'gc_strings.dart';
 
 class ActivationPage extends StatefulWidget {
   const ActivationPage({
@@ -34,14 +35,6 @@ class _ActivationPageState extends State<ActivationPage> {
   bool _busy = false;
   String? _codeError;
 
-  static const _messages = {
-    'invalid_code': 'Invalid code. Please check it and try again.',
-    'expired': 'Your subscription has expired. Please contact GC IT Solutions.',
-    'revoked': 'This code has been disabled. Please contact GC IT Solutions.',
-    'device_limit': 'Device limit reached.',
-    'network': 'No internet connection. Please try again.',
-  };
-
   @override
   void dispose() {
     _codeController.dispose();
@@ -52,10 +45,7 @@ class _ActivationPageState extends State<ActivationPage> {
     final code = _codeController.text.trim();
     if (code.isEmpty || _busy) return;
     if (code.contains('://')) {
-      setState(
-        () => _codeError =
-            'That is a link/key. Please enter the activation code from GC IT Solutions.',
-      );
+      setState(() => _codeError = GcStrings.of(context).linkKeyError);
       return;
     }
     setState(() {
@@ -68,14 +58,11 @@ class _ActivationPageState extends State<ActivationPage> {
       final imported = await widget.onActivated(result);
       if (!mounted) return;
       if (!imported) {
-        setState(
-          () => _codeError =
-              'Could not load your config. Please contact GC IT Solutions.',
-        );
+        setState(() => _codeError = GcStrings.of(context).configError);
       }
     } on ActivationException catch (e) {
       if (!mounted) return;
-      setState(() => _codeError = _messages[e.code] ?? _messages['network']);
+      setState(() => _codeError = GcStrings.of(context).activationError(e.code));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -86,6 +73,7 @@ class _ActivationPageState extends State<ActivationPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final s = GcStrings.of(context);
     return PopScope(
       canPop: widget.onBack == null,
       onPopInvokedWithResult: (didPop, _) {
@@ -119,7 +107,7 @@ class _ActivationPageState extends State<ActivationPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Enter your activation code to get started',
+                s.activationHeading,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -159,7 +147,7 @@ class _ActivationPageState extends State<ActivationPage> {
                           width: 20,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
-                      : const Text('Get Started',
+                      : Text(s.getStarted,
                           style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                 ),
               ),
@@ -168,7 +156,7 @@ class _ActivationPageState extends State<ActivationPage> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 child: ListTile(
                   leading: const Icon(Icons.send_rounded, color: Color(0xFF0B7FFF)),
-                  title: const Text("Don't have a code?"),
+                  title: Text(s.noCode),
                   subtitle: const Text('Telegram @Arcade2028'),
                   trailing: const Icon(Icons.open_in_new_rounded),
                   onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),

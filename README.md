@@ -5,8 +5,9 @@ GC VPN APK and enter a short activation code (e.g. `GC-7K4P-9X2M`), which
 fetches their Singapore VLESS+Reality or Outline (ss://) config from the
 activation backend. Entry is activation-code-only since 2026-12-20: direct
 subscription-link / key paste was removed so customers cannot bypass device
-limits or use other services' keys in GC VPN. English-only UI with
-Home / Usage / Settings bottom navigation (approved design 2026-12-20),
+limits or use other services' keys in GC VPN. English + Myanmar UI (Settings → Language; default follows the phone:
+Myanmar phone → Myanmar, otherwise English) with Home / Usage / Settings
+bottom navigation (approved design 2026-12-20),
 per-app proxy and auto-connect-on-launch in Settings; support/bug
 reports go to Telegram @Arcade2028, never Hiddify.
 

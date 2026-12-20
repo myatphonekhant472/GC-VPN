@@ -425,7 +425,7 @@ def main() -> None:
     text = text.replace(
         "subtitle: const Text('Activation code / Subscription link အသစ် ထည့်ရန်')",
         "subtitle: const Text('Enter a new activation code')")
-    if "New activation code" not in text:
+    if "New activation code" not in text and "GcNewCodeTile" not in text:
         text, n = re.subn(
             r"(      body: ListView\(\n        children: \[\n)",
             r"\1          SettingsSection(\n"
@@ -442,14 +442,19 @@ def main() -> None:
     # About: Source code (GC repo) + Telegram support (@Arcade2028) only;
     # remove Terms / Privacy (Hiddify website links). The upstream
     # report-a-problem tile (Hiddify email/bot dialog) becomes a Burmese
-    # GC support tile opening Telegram (English-only UI, 2026-12-20).
+    # GC support tile opening Telegram (English/Myanmar, 2026-12-20).
     about = fork / "lib/features/about/widget/about_page.dart"
     text = about.read_text(encoding="utf-8")
+    text = text.replace(
+        "title: const Text('Help / Report a bug'),",
+        "title: Text(Localizations.localeOf(context).languageCode == 'my' ? 'အကူအညီ / Bug report ရန်' : 'Help / Report a bug'),",
+        1,
+    )
     if "Help / Report a bug" not in text:
         text, n = re.subn(
             r"              ListTile\(\n                title: Text\(t\.pages\.about\.reportProblem\),.*?\n              \),\n",
             "              ListTile(\n"
-            "                title: const Text('Help / Report a bug'),\n"
+            "                title: Text(Localizations.localeOf(context).languageCode == 'my' ? 'အကူအညီ / Bug report ရန်' : 'Help / Report a bug'),\n"
             "                subtitle: const Text('Telegram @Arcade2028'),\n"
             "                trailing: const Icon(Icons.send_rounded),\n"
             "                onTap: () async {\n"
@@ -462,7 +467,7 @@ def main() -> None:
             # so insert the support tile before Source code instead.
             tile = (
                 "              ListTile(\n"
-                "                title: const Text('Help / Report a bug'),\n"
+                "                title: Text(Localizations.localeOf(context).languageCode == 'my' ? 'အကူအညီ / Bug report ရန်' : 'Help / Report a bug'),\n"
                 "                subtitle: const Text('Telegram @Arcade2028'),\n"
                 "                trailing: const Icon(Icons.send_rounded),\n"
                 "                onTap: () async {\n"
@@ -955,7 +960,7 @@ def main() -> None:
 
     # 4h. Approved GC design (2026-12-20): bottom nav Home / Usage /
     # Settings (mobile), GC home + usage pages, small connect circle,
-    # English-only. Desktop branches stay upstream.
+    # English + Myanmar. Desktop branches stay upstream.
     btn = fork / "lib/features/home/widget/connection_button.dart"
     replace(btn, "static const _size = 148.0;", "static const _size = 92.0;")
 
@@ -1001,24 +1006,40 @@ def main() -> None:
         "selectedIndex: navigationShell.currentIndex <= 2 ? navigationShell.currentIndex : 0,",
         1,
     )
-    text = text.replace("const ShellRouteAction(Icons.data_usage_rounded, 'Usage')",
-                        "ShellRouteAction(Icons.data_usage_rounded, 'Usage')")
-    if "'Usage'" not in text:
+    # Bottom-nav labels follow the chosen language (English / Myanmar).
+    text = text.replace(
+        "ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? 'Home' : t.pages.home.title),",
+        "ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ပင်မ' : 'Home') : t.pages.home.title),",
+        1,
+    )
+    text = text.replace(
+        "ShellRouteAction(Icons.data_usage_rounded, 'Usage')",
+        "ShellRouteAction(Icons.data_usage_rounded, t.$meta.locale.languageCode == 'my' ? 'အသုံးပြုမှု' : 'Usage')",
+        1,
+    )
+    text = text.replace(
+        "ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? 'Settings' : t.pages.settings.title),",
+        "ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ဆက်တင်' : 'Settings') : t.pages.settings.title),",
+        1,
+    )
+    if "အသုံးပြုမှု" not in text:
         text = text.replace(
             "    ShellRouteAction(Icons.power_settings_new_rounded, t.pages.home.title),",
-            "    ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? 'Home' : t.pages.home.title),\n"
-            "    if (isMobileBreakpoint) ShellRouteAction(Icons.data_usage_rounded, 'Usage'),",
+            "    ShellRouteAction(Icons.home_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ပင်မ' : 'Home') : t.pages.home.title),\n"
+            "    if (isMobileBreakpoint) ShellRouteAction(Icons.data_usage_rounded, t.$meta.locale.languageCode == 'my' ? 'အသုံးပြုမှု' : 'Usage'),",
             1,
         )
         text = text.replace(
             "    ShellRouteAction(Icons.settings_rounded, t.pages.settings.title),",
-            "    ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? 'Settings' : t.pages.settings.title),",
+            "    ShellRouteAction(Icons.settings_rounded, isMobileBreakpoint ? (t.$meta.locale.languageCode == 'my' ? 'ဆက်တင်' : 'Settings') : t.pages.settings.title),",
             1,
         )
     adaptive.write_text(text, encoding="utf-8")
 
-    # Settings GC cards: Theme, Update server, Per-app proxy, Auto-connect,
-    # Help, footer — above the upstream sections, which stay reachable.
+    # Settings GC cards: Language, Theme, Update server, Per-app proxy,
+    # Auto-connect, Help, footer — above the upstream sections, which
+    # stay reachable. GC tiles are widgets so their labels follow the
+    # chosen language (English / Myanmar).
     settings = fork / "lib/features/settings/overview/settings_page.dart"
     text = settings.read_text(encoding="utf-8")
     if "gc_pages.dart" not in text:
@@ -1029,31 +1050,35 @@ def main() -> None:
             "import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';",
             1,
         )
+    # Convert literal GC sections from earlier patch versions to widgets.
+    for pattern, widget in (
+        (r"          SettingsSection\(\n            title: 'New activation code',.*?\n          \),\n",
+         "          const GcNewCodeTile(),\n"),
+        (r"          SettingsSection\(\n            title: 'Per-app proxy',.*?\n          \),\n",
+         "          const GcPerAppTile(),\n"),
+        (r"          SettingsSection\(\n            title: 'Help / Report a bug',.*?\n          \),\n",
+         "          const GcHelpTile(),\n"),
+    ):
+        text, _ = re.subn(pattern, widget, text, count=1, flags=re.S)
+    # Collapse a duplicated replace-code tile from earlier patch runs.
+    text = text.replace(
+        "          const GcNewCodeTile(),\n          const GcLanguageTile(),\n          const GcNewCodeTile(),\n",
+        "          const GcLanguageTile(),\n          const GcNewCodeTile(),\n",
+        1,
+    )
+    if "GcLanguageTile" not in text:
+        anchor = "          const GcNewCodeTile(),\n"
+        if anchor not in text:
+            fail("settings GC tiles anchor not found")
+        text = text.replace(anchor, "          const GcLanguageTile(),\n" + anchor, 1)
     if "GcAutoConnectTile" not in text:
-        anchor = (
-            "          SettingsSection(\n"
-            "            title: 'New activation code',\n"
-            "            icon: Icons.key_rounded,\n"
-            "            subtitle: const Text('Enter a new activation code'),\n"
-            "            onTap: () => context.go('/intro?replace=1'),\n"
-            "          ),\n"
-        )
+        anchor = "          const GcNewCodeTile(),\n"
         tiles = anchor + (
             "          const ThemeModePrefTile(),\n"
             "          const GcUpdateServerTile(),\n"
-            "          SettingsSection(\n"
-            "            title: 'Per-app proxy',\n"
-            "            icon: Icons.apps_rounded,\n"
-            "            subtitle: const Text('Choose apps to include or exclude'),\n"
-            "            namedLocation: context.namedLocation('routingOptions'),\n"
-            "          ),\n"
+            "          const GcPerAppTile(),\n"
             "          const GcAutoConnectTile(),\n"
-            "          SettingsSection(\n"
-            "            title: 'Help / Report a bug',\n"
-            "            icon: Icons.send_rounded,\n"
-            "            subtitle: const Text('Telegram @Arcade2028'),\n"
-            "            onTap: () => UriUtils.tryLaunch(Uri.parse('https://t.me/Arcade2028')),\n"
-            "          ),\n"
+            "          const GcHelpTile(),\n"
         )
         if anchor not in text:
             fail("settings GC tiles anchor not found")
@@ -1072,10 +1097,109 @@ def main() -> None:
         text = text.replace(anchor, anchor + "          const GcSettingsFooter(),\n", 1)
     settings.write_text(text, encoding="utf-8")
 
+    # 4i. Language: English + Myanmar only (Myat, 2026-12-20). Default
+    # follows the phone: Myanmar phone -> Myanmar, otherwise English.
+    # The choice persists in the upstream "locale" preference, so
+    # upstream advanced pages follow it too (upstream ships a partial
+    # `my` locale; untranslated keys fall back to English).
+    locale_prefs = fork / "lib/core/localization/locale_preferences.dart"
+    text = locale_prefs.read_text(encoding="utf-8")
+    # Undo the earlier English-force variant if present.
+    text = text.replace(
+        """  AppLocale build() {
+    // GC VPN is English-only (2026-12-20); ignore device/persisted locale.
+    return AppLocale.en;
+  }""",
+        """  AppLocale build() {
+    final persisted = ref.watch(sharedPreferencesProvider).requireValue.getString("locale");
+    if (persisted == null) return AppLocaleUtils.findDeviceLocale();
+    if (persisted == "zh") {
+      return AppLocale.zhCn;
+    }
+    try {
+      return AppLocale.values.byName(persisted);
+    } catch (e) {
+      loggy.error("error setting locale: [$persisted]", e);
+      return AppLocale.en;
+    }
+  }""",
+        1,
+    )
+    text = text.replace(
+        """  Future<void> changeLocale(AppLocale value) async {
+    // GC VPN is English-only; never switch away from English.
+    state = AppLocale.en;
+    await ref.read(sharedPreferencesProvider).requireValue.setString("locale", AppLocale.en.name);
+  }""",
+        """  Future<void> changeLocale(AppLocale value) async {
+    state = value;
+    await ref.read(sharedPreferencesProvider).requireValue.setString("locale", value.name);
+  }""",
+        1,
+    )
+    if "GC VPN offers English and Myanmar only" not in text:
+        old_build = """  AppLocale build() {
+    final persisted = ref.watch(sharedPreferencesProvider).requireValue.getString("locale");
+    if (persisted == null) return AppLocaleUtils.findDeviceLocale();
+    // keep backward compatibility with chinese after changing zh to zh_CN
+    if (persisted == "zh") {
+      return AppLocale.zhCn;
+    }
+    try {
+      return AppLocale.values.byName(persisted);
+    } catch (e) {
+      loggy.error("error setting locale: [$persisted]", e);
+      return AppLocale.en;
+    }
+  }"""
+        if old_build not in text:
+            # variant without the zh comment (restored above)
+            old_build = old_build.replace("    // keep backward compatibility with chinese after changing zh to zh_CN\n", "")
+        new_build = """  AppLocale build() {
+    // GC VPN offers English and Myanmar only (2026-12-20). Default:
+    // Myanmar phone -> Myanmar, otherwise English.
+    final persisted = ref.watch(sharedPreferencesProvider).requireValue.getString("locale");
+    if (persisted == "my") return AppLocale.my;
+    if (persisted == "en") return AppLocale.en;
+    return AppLocaleUtils.findDeviceLocale() == AppLocale.my
+        ? AppLocale.my
+        : AppLocale.en;
+  }"""
+        if old_build not in text:
+            fail("locale build anchor not found")
+        text = text.replace(old_build, new_build, 1)
+        old_change = """  Future<void> changeLocale(AppLocale value) async {
+    state = value;
+    await ref.read(sharedPreferencesProvider).requireValue.setString("locale", value.name);
+  }"""
+        new_change = """  Future<void> changeLocale(AppLocale value) async {
+    // GC VPN offers English and Myanmar only.
+    final locale = value == AppLocale.my ? AppLocale.my : AppLocale.en;
+    state = locale;
+    await ref.read(sharedPreferencesProvider).requireValue.setString("locale", locale.name);
+  }"""
+        if old_change not in text:
+            fail("locale changeLocale anchor not found")
+        text = text.replace(old_change, new_change, 1)
+    locale_prefs.write_text(text, encoding="utf-8")
+    # Upstream language picker (General page): same two choices only.
+    replace(
+        fork / "lib/features/common/general_pref_tiles.dart",
+        """final _localeOrder = [
+  AppLocale.en,
+  AppLocale.fa,
+  ...AppLocale.values.where((e) => e != AppLocale.en && e != AppLocale.fa),
+];""",
+        """final _localeOrder = [
+  AppLocale.en,
+  AppLocale.my,
+];""",
+    )
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)
-    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart", "gc_pages.dart"):
+    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart", "gc_pages.dart", "gc_strings.dart"):
         src = ROOT / "app-patch" / name
         if not src.is_file():
             fail(f"missing {src}")

@@ -80,6 +80,7 @@ docker run -d \
     -v "$BACKUP_DIR:/backups" \
     gc-activation:local >/dev/null
 
+mkdir -p /usr/local/bin
 cp "$BASE_DIR/gc-admin.sh" /usr/local/bin/gc-admin
 chmod 700 /usr/local/bin/gc-admin
 

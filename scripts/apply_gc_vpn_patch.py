@@ -388,7 +388,7 @@ def main() -> None:
         )
         text = text.replace(
             ": () => ref.read(dialogNotifierProvider.notifier).showProxyInfo(outboundInfo: hop),",
-            ": null,",
+            ": () {},",
         )
         text = text.replace("onLongPress: () => context.goNamed('chainOptions'),", "onLongPress: null,")
         if "showProxyInfo" in text:

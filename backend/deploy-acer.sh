@@ -38,7 +38,7 @@ chmod 700 "$DATA_DIR" "$BACKUP_DIR"
 download "$RAW_BASE/gc_activation.py" "$APP_DIR/gc_activation.py"
 download "$RAW_BASE/Dockerfile" "$APP_DIR/Dockerfile"
 download "$RAW_BASE/gc-admin.sh" "$BASE_DIR/gc-admin.sh"
-chmod 600 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"
+chmod 644 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"
 chmod 700 "$BASE_DIR/gc-admin.sh"
 
 if [ ! -s "$ENV_FILE" ]; then

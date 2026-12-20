@@ -1,6 +1,6 @@
 FROM python:3.13-alpine
 WORKDIR /app
-COPY gc_activation.py /app/gc_activation.py
+COPY --chmod=644 gc_activation.py /app/gc_activation.py
 USER 10001:10001
 EXPOSE 8787
 ENTRYPOINT ["python3", "/app/gc_activation.py"]

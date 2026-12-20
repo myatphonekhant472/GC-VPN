@@ -377,6 +377,11 @@ def main() -> None:
             "", text, count=1, flags=re.S)
         if n != 1 and f"t.pages.about.{key}" in text:
             fail(f"about {key} tile anchor not found")
+    text, n = re.subn(
+        r"      if \(appInfo\.release\.allowCustomUpdateChecker\)\n        SwitchListTile\.adaptive\(\n          title: Text\(t\.pages\.about\.betaUpdates\),.*?\n        \),\n",
+        "", text, count=1, flags=re.S)
+    if n != 1 and "betaUpdates" in text:
+        fail("about betaUpdates tile anchor not found")
     about.write_text(text, encoding="utf-8")
 
     # Proxy list/card: hide protocol/setup type, disable proxy-info (config) view.

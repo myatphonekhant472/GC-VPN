@@ -45,6 +45,41 @@ grep GC_ADMIN_TOKEN /overlay/gc-activation/gc-activation.env
 The page can create codes (shown once), list customers, extend, reset
 devices, and revoke. It is disabled entirely when `GC_ADMIN_TOKEN` is unset.
 
+## 3x-ui sync (renew in one place)
+
+When configured, creating/extending/revoking in the web admin also updates
+the matching 3x-ui client (expiry in ms, enable/disable, optional traffic
+reset on extend), so renewal happens only in the web admin. The create form
+takes the 3x-ui client email (defaults to the customer name for VLESS).
+Extend updates the panel first: if the panel call fails, the backend expiry
+is left unchanged and the page shows the error. Revoke always revokes in
+the backend first, then disables the panel client, and reports if that
+second step fails. Outline codes are not synced.
+
+Configure it on the Acer only — panel credentials are full-admin secrets,
+never send them in chat or screenshots:
+
+```sh
+gc-admin panel-setup
+```
+
+It prompts for the panel URL including its secret base path (exactly as in
+the browser, e.g. `https://panel.example.com:8443/secretpath`) and either
+an API token (preferred: panel Settings -> Security -> API Token) or the
+panel username/password. Values are written to
+`/overlay/gc-activation/gc-activation.env` as `GC_PANEL_URL`,
+`GC_PANEL_TOKEN` or `GC_PANEL_USERNAME`/`GC_PANEL_PASSWORD`, mode 0600, and
+the container is restarted. The deploy script never generates or prints
+them. Risk: whoever can read that env file controls the panel, so back it
+up encrypted with the pepper and keep the Acer/LAN trusted. Both the newer
+`clients/*` API and the legacy `inbounds/updateClient` API are supported.
+
+Redeploy after code updates (pepper, data and panel settings preserved):
+
+```sh
+wget -O /tmp/deploy-gc-activation.sh "https://raw.githubusercontent.com/myatphonekhant472/GC-VPN/main/backend/deploy-acer.sh?cb=$(date +%s)" && sh /tmp/deploy-gc-activation.sh
+```
+
 ## Admin (terminal)
 
 Create a code. The VPN key prompt hides terminal echo and the key is passed

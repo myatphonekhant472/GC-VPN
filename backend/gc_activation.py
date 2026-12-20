@@ -27,6 +27,9 @@ import sqlite3
 import sys
 import time
 import urllib.parse
+import urllib.request
+import urllib.error
+import http.cookiejar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB_PATH = os.environ.get("GC_DB_PATH", os.path.join(os.path.dirname(__file__), "gc_vpn.db"))
@@ -134,6 +137,11 @@ def connect() -> sqlite3.Connection:
             last_seen INTEGER NOT NULL,
             PRIMARY KEY(code_hash, device_hash))"""
     )
+    cols={r[1] for r in conn.execute("PRAGMA table_info(codes)")}
+    if "panel_email" not in cols:
+        conn.execute("ALTER TABLE codes ADD COLUMN panel_email TEXT NOT NULL DEFAULT ''")
+    if "panel_sync" not in cols:
+        conn.execute("ALTER TABLE codes ADD COLUMN panel_sync TEXT NOT NULL DEFAULT ''")
     conn.commit()
     try:
         os.chmod(DB_PATH, 0o600)
@@ -142,15 +150,16 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
-def create_code(customer, protocol, config, days, device_limit, plan):
+def create_code(customer, protocol, config, days, device_limit, plan, panel_email='', panel_sync=''):
     code = generate_code()
     ch = code_hash(code)
     now = int(time.time())
     conn = connect()
     conn.execute(
-        "INSERT INTO codes VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO codes(code_hash,customer,protocol,config,plan,expires_at,"
+        "device_limit,revoked,created_at,panel_email,panel_sync) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         (ch, customer, protocol, encrypt_config(config, ch), plan,
-         now + days * 86400, device_limit, 0, now),
+         now + days * 86400, device_limit, 0, now, panel_email, panel_sync),
     )
     conn.commit()
     conn.close()
@@ -202,6 +211,173 @@ def activate(code: str, device_id: str):
     }
 
 
+
+# --- 3x-ui panel sync ------------------------------------------------------
+# Optional. Configured only via env on the Acer (never repo/chat/logs):
+#   GC_PANEL_URL       full panel URL incl. secret base path, no trailing /
+#   GC_PANEL_TOKEN     API token (preferred, Panel Settings > Security)
+#   GC_PANEL_USERNAME / GC_PANEL_PASSWORD   session login fallback
+# Supports newer clients/* API and legacy inbounds/updateClient API.
+class PanelError(Exception):
+    pass
+
+
+def panel_configured() -> bool:
+    return bool(os.environ.get("GC_PANEL_URL", "").strip() and
+                (os.environ.get("GC_PANEL_TOKEN", "").strip() or
+                 (os.environ.get("GC_PANEL_USERNAME", "").strip() and
+                  os.environ.get("GC_PANEL_PASSWORD", ""))))
+
+
+class PanelClient:
+    def __init__(self):
+        self.base = os.environ.get("GC_PANEL_URL", "").strip().rstrip("/")
+        self.token = os.environ.get("GC_PANEL_TOKEN", "").strip()
+        self.username = os.environ.get("GC_PANEL_USERNAME", "").strip()
+        self.password = os.environ.get("GC_PANEL_PASSWORD", "")
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar))
+        self._logged_in = bool(self.token)
+
+    def _request(self, method, path, payload=None, form=False, raw=False):
+        url = self.base + path
+        headers = {"Accept": "application/json"}
+        data = None
+        if payload is not None:
+            if form:
+                data = urllib.parse.urlencode(payload).encode()
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            else:
+                data = json.dumps(payload).encode()
+                headers["Content-Type"] = "application/json"
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with self.opener.open(req, timeout=15) as resp:
+                body = resp.read().decode("utf-8", "replace")
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace") if e.fp else ""
+            status = e.code
+        except (urllib.error.URLError, OSError) as e:
+            raise PanelError(f"panel မဆက်သွယ်နိုင်ပါ ({type(e).__name__})") from e
+        if raw:
+            return status, body
+        try:
+            parsed = json.loads(body) if body else {}
+        except ValueError:
+            raise PanelError(f"panel response မမှန်ပါ (HTTP {status})")
+        if status >= 400 or parsed.get("success") is False:
+            msg = str(parsed.get("msg") or f"HTTP {status}")[:200]
+            raise PanelError(f"panel error: {msg}")
+        return parsed
+
+    def _login(self):
+        if self._logged_in:
+            return
+        # Newer panels: CSRF token then JSON login. Older: form login.
+        csrf = ""
+        try:
+            status, body = self._request("GET", "/csrf-token", raw=True)
+            if status < 400:
+                csrf = (json.loads(body).get("obj") or "") if body else ""
+        except (PanelError, ValueError):
+            csrf = ""
+        if csrf:
+            url = self.base + "/login"
+            data = json.dumps({"username": self.username,
+                               "password": self.password}).encode()
+            req = urllib.request.Request(url, data=data, method="POST", headers={
+                "Content-Type": "application/json", "X-CSRF-Token": csrf})
+            try:
+                with self.opener.open(req, timeout=15) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                raise PanelError("panel login မအောင်မြင်ပါ") from e
+            if parsed.get("success") is False:
+                raise PanelError("panel login မအောင်မြင်ပါ (username/password စစ်ပါ)")
+        else:
+            parsed = self._request("POST", "/login",
+                                   {"username": self.username,
+                                    "password": self.password}, form=True)
+            if parsed.get("success") is False:
+                raise PanelError("panel login မအောင်မြင်ပါ (username/password စစ်ပါ)")
+        self._logged_in = True
+
+    def _api(self, method, path, payload=None):
+        self._login()
+        return self._request(method, path, payload)
+
+    def get_client(self, email):
+        """Return (client_dict, inbound_id_or_None, mode)."""
+        q = urllib.parse.quote(email, safe="")
+        try:
+            obj = self._api("GET", f"/panel/api/clients/get/{q}").get("obj") or {}
+            client = obj.get("client") if isinstance(obj, dict) else None
+            if isinstance(client, dict) and client.get("email"):
+                return dict(client), None, "clients"
+            if isinstance(obj, dict) and obj.get("email"):
+                return dict(obj), None, "clients"
+        except PanelError:
+            pass  # fall through to legacy API
+        obj = self._api("GET", "/panel/api/inbounds/list").get("obj") or []
+        for inbound in obj if isinstance(obj, list) else []:
+            settings = inbound.get("settings") or {}
+            if isinstance(settings, str):
+                try:
+                    settings = json.loads(settings)
+                except ValueError:
+                    continue
+            for client in settings.get("clients") or []:
+                if client.get("email") == email:
+                    return dict(client), inbound.get("id"), "legacy"
+        raise PanelError(f"3x-ui မှာ client '{email}' မတွေ့ပါ — email စစ်ပါ")
+
+    def update_client(self, email, expiry_ms=None, enable=None):
+        client, inbound_id, mode = self.get_client(email)
+        if expiry_ms is not None:
+            client["expiryTime"] = int(expiry_ms)
+        if enable is not None:
+            client["enable"] = bool(enable)
+        q = urllib.parse.quote(email, safe="")
+        if mode == "clients":
+            self._api("POST", f"/panel/api/clients/update/{q}", client)
+        else:
+            client_id = client.get("id") or client.get("password") or email
+            self._api("POST",
+                      f"/panel/api/inbounds/updateClient/{urllib.parse.quote(str(client_id), safe='')}",
+                      {"id": inbound_id,
+                       "settings": json.dumps({"clients": [client]})})
+
+    def reset_traffic(self, email):
+        client, inbound_id, mode = self.get_client(email)
+        q = urllib.parse.quote(email, safe="")
+        if mode == "clients":
+            self._api("POST", f"/panel/api/clients/resetTraffic/{q}", {})
+        else:
+            self._api("POST",
+                      f"/panel/api/inbounds/{inbound_id}/resetClientTraffic/{q}", {})
+
+
+def panel_client():
+    return PanelClient() if panel_configured() else None
+
+
+def _set_panel_sync(row_id, status):
+    conn = connect()
+    conn.execute("UPDATE codes SET panel_sync=? WHERE rowid=?", (status, row_id))
+    conn.commit(); conn.close()
+
+
+def _row(row_id):
+    conn = connect()
+    row = conn.execute("SELECT rowid AS id,* FROM codes WHERE rowid=?",
+                       (row_id,)).fetchone()
+    conn.close()
+    return row
+
 # --- Admin web page --------------------------------------------------------
 # Enabled only when GC_ADMIN_TOKEN (>=16 chars) is set. Login exchanges the
 # token for a signed, expiring HttpOnly cookie; every admin POST also needs
@@ -249,7 +425,7 @@ def list_customers():
     conn = connect()
     rows = conn.execute(
         "SELECT c.rowid AS id,c.customer,c.protocol,c.plan,c.expires_at,"
-        "c.device_limit,c.revoked,"
+        "c.device_limit,c.revoked,c.panel_email,c.panel_sync,"
         "(SELECT COUNT(*) FROM devices d WHERE d.code_hash=c.code_hash) used "
         "FROM codes c ORDER BY c.expires_at").fetchall()
     conn.close()
@@ -329,14 +505,21 @@ def _dashboard_page(session, notice=""):
         else:
             status = "Active"
         expiry = time.strftime("%Y-%m-%d", time.gmtime(r["expires_at"]))
+        panel_line = ""
+        if r["panel_email"]:
+            panel_line = (f"<div class=meta>3x-ui: {html.escape(r['panel_email'])} · "
+                          f"{html.escape(r['panel_sync'] or 'linked')}</div>")
+        elif panel_configured():
+            panel_line = "<div class=meta>3x-ui: မချိတ်ထားပါ</div>"
         days_left = max(0, (r["expires_at"] - now) // 86400)
         cards.append(f"""
 <div class=card><strong>{html.escape(r['customer'])}</strong>
 <div class=meta>{html.escape(r['plan'])} · {html.escape(r['protocol'])} ·
-သက်တမ်း {expiry} ({days_left} ရက်ကျန်) · Device {r['used']}/{r['device_limit']} · {status}</div>
+သက်တမ်း {expiry} ({days_left} ရက်ကျန်) · Device {r['used']}/{r['device_limit']} · {status}</div>{panel_line}
 <form method=post action=/admin/extend class=row>
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
 <div><label>ရက်တိုးမယ်</label><input type=number name=days value=30 min=1 max=3650 required></div>
+<label style="font-weight:400"><input type=checkbox name=reset_traffic value=1 checked style=width:auto> GB reset</label>
 <button class=small>Extend</button></form>
 <form method=post action=/admin/reset-devices style=display:inline>
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
@@ -346,6 +529,10 @@ def _dashboard_page(session, notice=""):
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
 <button class="small danger">Revoke</button></form></div>""")
     note = f"<p class=ok>{html.escape(notice)}</p>" if notice else ""
+    if panel_configured():
+        note += "<p class=ok>3x-ui sync: ချိတ်ထားပါတယ် — Extend/Revoke က panel ပါ လိုက်ပြောင်းပါမယ်။</p>"
+    else:
+        note += "<p class=err>3x-ui sync: မချိတ်ရသေးပါ — Acer မှာ gc-admin panel-setup run ပါ။</p>"
     return _admin_page("GC VPN Admin", f"""
 <h1>GC VPN Admin</h1>{note}
 <h2>Code အသစ် ထုတ်မယ်</h2>
@@ -359,6 +546,8 @@ def _dashboard_page(session, notice=""):
 <input type=number name=days value=30 min=1 max=3650 required></div>
 <div><label>Device အရေအတွက်</label>
 <input type=number name=devices value=1 min=1 max=20 required></div></div>
+<label>3x-ui client email (VLESS အတွက်၊ မထည့်ရင် နာမည်သုံးမယ်)</label>
+<input name=panel_email maxlength=120 autocomplete=off autocapitalize=off spellcheck=false>
 <label>VPN key / subscription link</label>
 <textarea name=key rows=3 required autocomplete=off autocapitalize=off spellcheck=false></textarea>
 <button>Code ထုတ်မယ်</button></form>
@@ -524,16 +713,46 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self._html(400, _dashboard_page(session, "ထည့်ထားတာ မှားနေပါတယ်။"))
             if path == "/admin/revoke":
+                row = _row(row_id)
                 revoke_by_id(row_id)
                 notice = "Revoke လုပ်ပြီးပါပြီ။"
+                client = panel_client()
+                if client and row is not None and row["panel_email"]:
+                    try:
+                        client.update_client(row["panel_email"], enable=False)
+                        _set_panel_sync(row_id, "disabled in 3x-ui")
+                        notice += " 3x-ui client လည်း ပိတ်ပြီးပါပြီ။"
+                    except PanelError as e:
+                        _set_panel_sync(row_id, "revoke sync failed")
+                        return self._html(502, _dashboard_page(session,
+                            f"Backend revoke ပြီးပါပြီ၊ ဒါပေမယ့် 3x-ui ပိတ်တာ မအောင်မြင်ပါ: {e}"))
             elif path == "/admin/reset-devices":
                 reset_devices_by_id(row_id)
                 notice = "Devices reset လုပ်ပြီးပါပြီ။"
             else:
                 if not 1 <= days <= 3650:
                     return self._html(400, _dashboard_page(session, "ရက် 1-3650 ကြား ထည့်ပါ။"))
+                row = _row(row_id)
+                if row is None:
+                    return self._html(404, _dashboard_page(session, "Customer မတွေ့ပါ။"))
+                new_expiry = max(row["expires_at"], int(time.time())) + days * 86400
+                client = panel_client()
+                if client and row["panel_email"]:
+                    # Panel first: if it fails, backend stays unchanged.
+                    try:
+                        client.update_client(row["panel_email"],
+                                             expiry_ms=new_expiry * 1000, enable=True)
+                        if form.get("reset_traffic"):
+                            client.reset_traffic(row["panel_email"])
+                    except PanelError as e:
+                        _set_panel_sync(row_id, "extend sync failed")
+                        return self._html(502, _dashboard_page(session,
+                            f"3x-ui တိုးတာ မအောင်မြင်လို့ backend လည်း မတိုးထားပါ: {e}"))
+                    _set_panel_sync(row_id, "synced")
                 extend_by_id(row_id, days)
                 notice = f"{days} ရက် တိုးပြီးပါပြီ။"
+                if client and row["panel_email"]:
+                    notice += " 3x-ui ပါ တိုးပြီးပါပြီ။"
             return self._html(200, _dashboard_page(session, notice))
         return self._json(404, {"error": "not_found"})
 
@@ -555,7 +774,26 @@ class Handler(BaseHTTPRequestHandler):
                 or not key.startswith(prefixes[protocol])):
             return self._html(400, _dashboard_page(
                 session, "ထည့်ထားတာ စစ်ပါ — နာမည်/protocol/key ပုံစံ မှန်ရပါမယ်။"))
-        code = create_code(customer, protocol, key, days, devices, plan)
+        panel_email = form.get("panel_email", "").strip()
+        if protocol == "vless" and not panel_email:
+            panel_email = customer
+        if len(panel_email) > 120:
+            return self._html(400, _dashboard_page(session, "3x-ui email ရှည်လွန်းပါတယ်။"))
+        client = panel_client()
+        sync = ""
+        if client and panel_email and protocol == "vless":
+            try:
+                client.update_client(panel_email,
+                                     expiry_ms=(int(time.time()) + days * 86400) * 1000,
+                                     enable=True)
+                sync = "synced"
+            except PanelError as e:
+                return self._html(502, _dashboard_page(session,
+                    f"Code မထုတ်ထားပါ — 3x-ui sync မအောင်မြင်ပါ: {e}"))
+        elif panel_email and protocol == "vless":
+            sync = "panel not configured"
+        code = create_code(customer, protocol, key, days, devices, plan,
+                           panel_email if protocol == "vless" else "", sync)
         return self._html(200, _code_page(code, customer))
 
     def log_message(self, *args):  # never log codes/configs

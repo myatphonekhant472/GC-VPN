@@ -170,3 +170,101 @@ class AdminTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakePanel:
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    def update_client(self, email, expiry_ms=None, enable=None):
+        self.calls.append(("update", email, expiry_ms, enable))
+        if self.fail:
+            raise g.PanelError("mock panel down")
+
+    def reset_traffic(self, email):
+        self.calls.append(("reset", email))
+        if self.fail:
+            raise g.PanelError("mock panel down")
+
+
+class PanelSyncTest(AdminTest):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakePanel()
+        self.old = g.panel_client
+        g.panel_client = lambda: self.fake
+
+    def tearDown(self):
+        g.panel_client = self.old
+
+    def _create(self, name):
+        cookie = self.login()
+        csrf, _ = self.csrf(cookie)
+        form = {"csrf": csrf, "customer": name, "protocol": "vless",
+                "plan": "Basic", "days": "30", "devices": "1",
+                "key": DUMMY_VLESS, "panel_email": name.lower()}
+        status, _, page = self.req("POST", "/admin/create", form, cookie)
+        self.assertEqual(status, 200, page)
+        row = [r for r in g.list_customers() if r["customer"] == name][0]
+        return cookie, csrf, row
+
+    def test_create_extend_revoke_sync(self):
+        cookie, csrf, row = self._create("SyncUser")
+        self.assertEqual(row["panel_email"], "syncuser")
+        self.assertEqual(row["panel_sync"], "synced")
+        self.assertEqual(self.fake.calls[0][0:2], ("update", "syncuser"))
+        self.assertTrue(self.fake.calls[0][3])  # enable
+        before = row["expires_at"]
+        status, _, page = self.req("POST", "/admin/extend",
+            {"csrf": csrf, "id": row["id"], "days": 30, "reset_traffic": "1"}, cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("3x-ui", page)
+        after = [r for r in g.list_customers() if r["id"] == row["id"]][0]
+        self.assertEqual(after["expires_at"] - before, 30 * 86400)
+        updates = [c for c in self.fake.calls if c[0] == "update"]
+        self.assertEqual(updates[-1][2], after["expires_at"] * 1000)
+        self.assertIn(("reset", "syncuser"), self.fake.calls)
+        self.req("POST", "/admin/revoke", {"csrf": csrf, "id": row["id"]}, cookie)
+        updates = [c for c in self.fake.calls if c[0] == "update"]
+        self.assertEqual(updates[-1], ("update", "syncuser", None, False))
+
+    def test_extend_panel_failure_keeps_backend(self):
+        cookie, csrf, row = self._create("FailUser")
+        self.fake.fail = True
+        status, _, page = self.req("POST", "/admin/extend",
+            {"csrf": csrf, "id": row["id"], "days": 30}, cookie)
+        self.assertEqual(status, 502)
+        after = [r for r in g.list_customers() if r["id"] == row["id"]][0]
+        self.assertEqual(after["expires_at"], row["expires_at"])
+        self.assertEqual(after["panel_sync"], "extend sync failed")
+
+    def test_panel_client_legacy_and_new_api(self):
+        os.environ["GC_PANEL_URL"] = "https://panel.example.invalid/secret"
+        os.environ["GC_PANEL_TOKEN"] = "dummy-token"
+        try:
+            client = g.PanelClient()
+            calls = []
+
+            def fake_request(method, path, payload=None, form=False, raw=False):
+                calls.append((method, path, payload))
+                if path.startswith("/panel/api/clients/get/"):
+                    raise g.PanelError("not found")
+                if path == "/panel/api/inbounds/list":
+                    return {"success": True, "obj": [{"id": 7, "settings":
+                        '{"clients":[{"id":"uuid-1","email":"a@b","totalGB":100,'
+                        '"expiryTime":1,"enable":true}]}'}]}
+                return {"success": True, "obj": None}
+
+            client._request = fake_request
+            client.update_client("a@b", expiry_ms=123000, enable=False)
+            last = calls[-1]
+            self.assertEqual(last[1], "/panel/api/inbounds/updateClient/uuid-1")
+            sent = __import__("json").loads(last[2]["settings"])["clients"][0]
+            self.assertEqual(sent["expiryTime"], 123000)
+            self.assertEqual(sent["totalGB"], 100)  # preserved
+            self.assertFalse(sent["enable"])
+            # credentials never in URL
+            self.assertNotIn("dummy-token", str(calls))
+        finally:
+            del os.environ["GC_PANEL_URL"], os.environ["GC_PANEL_TOKEN"]

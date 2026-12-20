@@ -121,6 +121,50 @@ def main() -> None:
             )
             colors.write_text(text, encoding="utf-8")
 
+    # 4b2. Notification small icon + Quick Settings tile icon. Both use
+    # @drawable/ic_stat_logo (ServiceNotification.setSmallIcon and the
+    # TileService android:icon in the manifest), which upstream ships as
+    # Hiddify "Hi" bars PNGs. Replace with a white GC G+power silhouette
+    # vector: notification/tile icons are tinted by the system, so they
+    # must be a monochrome alpha shape, not the colour logo. The density
+    # PNGs must go or the resource name is duplicated.
+    for density in ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"):
+        (res / f"drawable-{density}" / "ic_stat_logo.png").unlink(missing_ok=True)
+        (res / f"drawable-{density}" / "ic_stat_logo.webp").unlink(missing_ok=True)
+    (res / "drawable" / "ic_stat_logo.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp"\n'
+        '    android:height="24dp"\n'
+        '    android:viewportWidth="512"\n'
+        '    android:viewportHeight="512">\n'
+        '    <path\n'
+        '        android:pathData="M407,176 A176,176 0 1,0 407,336"\n'
+        '        android:strokeColor="#FFFFFF"\n'
+        '        android:strokeWidth="52"\n'
+        '        android:strokeLineCap="round"\n'
+        '        android:fillColor="#00000000" />\n'
+        '    <path\n'
+        '        android:pathData="M256,176 L256,268"\n'
+        '        android:strokeColor="#FFFFFF"\n'
+        '        android:strokeWidth="34"\n'
+        '        android:strokeLineCap="round"\n'
+        '        android:fillColor="#00000000" />\n'
+        '    <path\n'
+        '        android:pathData="M196,216 A84,84 0 1,0 316,216"\n'
+        '        android:strokeColor="#FFFFFF"\n'
+        '        android:strokeWidth="30"\n'
+        '        android:strokeLineCap="round"\n'
+        '        android:fillColor="#00000000" />\n'
+        '</vector>\n',
+        encoding="utf-8",
+    )
+    # Core event notifications use the colour launcher foreground as the
+    # small icon; point them at the same silhouette for consistency.
+    box_service = fork / "android/app/src/main/kotlin/com/hiddify/hiddify/bg/BoxService.kt"
+    replace(box_service, "setSmallIcon(R.drawable.ic_launcher_foreground)",
+            "setSmallIcon(R.drawable.ic_stat_logo)")
+
     # In-app logo (native splash precache, home title, about/intro pages).
     gc_logo = ROOT / "assets/gc-logo.svg"
     if not gc_logo.is_file():

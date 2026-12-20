@@ -494,6 +494,25 @@ def extend_by_id(row_id: int, days: int) -> int:
     return n
 
 
+def delete_by_id(row_id: int):
+    """Permanently delete a code record and its device rows.
+
+    Returns the deleted row, or None if no such record. Never touches the
+    3x-ui panel: several records may link to the same panel client, so
+    deleting a backend record must not delete/disable that client.
+    """
+    conn = connect()
+    row = conn.execute("SELECT rowid AS id,* FROM codes WHERE rowid=?",
+                       (row_id,)).fetchone()
+    if row is None:
+        conn.close()
+        return None
+    conn.execute("DELETE FROM devices WHERE code_hash=?", (row["code_hash"],))
+    conn.execute("DELETE FROM codes WHERE rowid=?", (row_id,))
+    conn.commit(); conn.close()
+    return row
+
+
 def reset_devices_by_id(row_id: int) -> int:
     conn = connect()
     n = conn.execute(
@@ -513,6 +532,7 @@ border-radius:10px;font-size:16px}button{background:#0b7fff;color:#fff;border:0;
 padding:12px 18px;font-size:16px;font-weight:700;margin-top:14px;cursor:pointer}
 button.small{padding:8px 12px;font-size:14px;margin:4px 4px 0 0}
 button.danger{background:#d92d20}button.grey{background:#5b6b82}
+button.delete{background:#fff;color:#8a1c12;border:1px solid #d92d20}
 .code{font-size:30px;font-weight:800;letter-spacing:2px;text-align:center;padding:18px;
 background:#eaf4ff;border-radius:12px;word-break:break-all}
 .err{background:#ffe4e0;color:#8a1c12;padding:12px;border-radius:10px}
@@ -558,6 +578,10 @@ def _dashboard_page(session, notice="", error=False):
         elif panel_configured():
             panel_line = "<div class=meta>3x-ui: မချိတ်ထားပါ</div>"
         days_left = max(0, (r["expires_at"] - now) // 86400)
+        delete_confirm = html.escape(json.dumps(
+            f"{r['customer']} ရဲ့ activation code record ကို အပြီးဖျက်မှာ "
+            "သေချာလား? ပြန်ယူလို့မရပါ။ 3x-ui client ကိုတော့ မဖျက်ပါ။",
+            ensure_ascii=False), quote=True)
         cards.append(f"""
 <div class=card><strong>{html.escape(r['customer'])}</strong>
 <div class=meta>{html.escape(r['plan'])} · {html.escape(r['protocol'])} ·
@@ -579,7 +603,11 @@ def _dashboard_page(session, notice="", error=False):
 <form method=post action=/admin/revoke style=display:inline
  onsubmit="return confirm('ဒီ customer ကို ပိတ်မှာ သေချာလား?')">
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
-<button class="small danger">Revoke</button></form></div>""")
+<button class="small danger">Revoke</button></form>
+<form method=post action=/admin/delete style=display:inline
+ onsubmit="return confirm({delete_confirm})">
+<input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
+<button class="small delete">Delete</button></form></div>""")
     note = (f"<p class={'err' if error else 'ok'}>{html.escape(notice)}</p>"
             if notice else "")
     if panel_configured():
@@ -797,13 +825,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._redirect_admin([self._cookie_header("", 0)])
         if path == "/admin/create":
             return self._admin_create(session, form)
-        if path in ("/admin/revoke", "/admin/extend", "/admin/reset-devices", "/admin/resync"):
+        if path in ("/admin/revoke", "/admin/extend", "/admin/reset-devices",
+                    "/admin/resync", "/admin/delete"):
             try:
                 row_id = int(form.get("id", ""))
                 days = int(form.get("days", "30"))
             except ValueError:
                 return self._html(400, _dashboard_page(session, "ထည့်ထားတာ မှားနေပါတယ်။"))
-            if path == "/admin/revoke":
+            if path == "/admin/delete":
+                # Backend record only: never call the panel, since other
+                # records may share the same 3x-ui client.
+                row = delete_by_id(row_id)
+                if row is None:
+                    return self._html(200, _dashboard_page(session,
+                        "Customer မတွေ့ပါ — ဖျက်ပြီးသား ဖြစ်နိုင်ပါတယ်။",
+                        error=True))
+                notice = (f"{row['customer']} ရဲ့ record ကို အပြီးဖျက်ပြီးပါပြီ။ "
+                          "3x-ui client ကို မထိထားပါ။")
+            elif path == "/admin/revoke":
                 row = _row(row_id)
                 revoke_by_id(row_id)
                 notice = "Revoke လုပ်ပြီးပါပြီ။"

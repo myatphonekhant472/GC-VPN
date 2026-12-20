@@ -426,3 +426,69 @@ class PanelFailurePageTest(AdminTest):
         finally:
             os.environ.pop("GC_PANEL_URL", None)
             os.environ.pop("GC_PANEL_TOKEN", None)
+
+
+class DeleteTest(AdminTest):
+    """Delete removes the backend record only; the 3x-ui client (which may
+    be shared by other records) must not be touched."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = FakePanel()
+        self.panel_lookups = []
+        self.old = g.panel_client
+        def lookup():
+            self.panel_lookups.append(1)
+            return self.fake
+        g.panel_client = lookup
+
+    def tearDown(self):
+        g.panel_client = self.old
+
+    def test_delete_removes_code_devices_and_skips_panel(self):
+        code = g.create_code("Delete Me", "vless", DUMMY_VLESS, 30, 2,
+                             "Basic", panel_email="Owner",
+                             panel_sync="synced")
+        self.assertEqual(g.activate(code, "phone-1")[0], 200)
+        row = [r for r in g.list_customers()
+               if r["customer"] == "Delete Me"][0]
+        # Auth required
+        self.assertEqual(self.req("POST", "/admin/delete",
+                                  {"id": row["id"]})[0], 401)
+        cookie = self.login(); csrf, page = self.csrf(cookie)
+        # Button + confirm dialog rendered
+        self.assertIn("/admin/delete", page)
+        self.assertIn("အပြီးဖျက်မှာ", page)
+        # CSRF required, record survives without it
+        self.assertEqual(self.req("POST", "/admin/delete",
+                                  {"id": row["id"]}, cookie)[0], 403)
+        self.assertIn("Delete Me",
+                      [r["customer"] for r in g.list_customers()])
+        # Delete succeeds, list no longer shows it
+        status, _, page = self.req("POST", "/admin/delete",
+            {"csrf": csrf, "id": row["id"]}, cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("အပြီးဖျက်ပြီးပါပြီ", page)
+        self.assertNotIn("Delete Me",
+                         [r["customer"] for r in g.list_customers()])
+        _, page = self.csrf(cookie)
+        self.assertNotIn("Delete Me", page)
+        # Device rows gone and the code no longer activates
+        conn = g.connect()
+        left = conn.execute("SELECT COUNT(*) n FROM devices "
+                            "WHERE code_hash=?",
+                            (g.code_hash(code),)).fetchone()["n"]
+        conn.close()
+        self.assertEqual(left, 0)
+        self.assertEqual(g.activate(code, "phone-1")[0], 404)
+        # Panel never called (shared "Owner" client untouched)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_delete_nonexistent_id_error_page(self):
+        cookie = self.login(); csrf, _ = self.csrf(cookie)
+        status, _, page = self.req("POST", "/admin/delete",
+            {"csrf": csrf, "id": 999999}, cookie)
+        # 200 + Burmese error page, never 502/crash
+        self.assertEqual(status, 200)
+        self.assertIn("Customer မတွေ့ပါ", page)
+        self.assertEqual(self.fake.calls, [])

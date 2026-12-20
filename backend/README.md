@@ -43,7 +43,11 @@ grep GC_ADMIN_TOKEN /overlay/gc-activation/gc-activation.env
 ```
 
 The page can create codes (shown once), list customers, extend, reset
-devices, and revoke. It is disabled entirely when `GC_ADMIN_TOKEN` is unset.
+devices, revoke, and delete. Revoke only disables a code (the record stays
+listed); Delete permanently removes the record and its device rows after a
+confirmation dialog, without touching the 3x-ui client (several records may
+share one panel client). It is disabled entirely when `GC_ADMIN_TOKEN` is
+unset.
 
 ## 3x-ui sync (renew in one place)
 

@@ -264,7 +264,9 @@ def main() -> None:
         text = path.read_text(encoding="utf-8")
         if old in text:
             path.write_text(text.replace(old, new, 1), encoding="utf-8")
-        elif new not in text:
+        elif new not in text and "Icons.power_settings_new_rounded" not in text:
+            # Design B (4g) replaces the connect-button logo face with a
+            # power icon, so on a re-run that face is the applied state.
             fail(f"logo anchor not found in {rel}")
 
     # 4f. Customer lockdown: after first-launch activation/key entry, customers
@@ -523,6 +525,245 @@ def main() -> None:
             fail("expired-profile redirect anchor not found")
     routing.write_text(text, encoding="utf-8")
     routing.write_text(text, encoding="utf-8")
+
+    # 4g. Design B (light clean) + dark variant. Brand blue in both modes;
+    # the system dynamic color scheme is ignored so GC VPN always looks like
+    # GC VPN. Light: soft blue-white scaffold, white rounded cards. Dark:
+    # deep navy scaffold/cards (true-black mode still honoured). The existing
+    # Settings > General theme-mode choice (system/light/dark/black) drives it.
+    app_theme = fork / "lib/core/theme/app_theme.dart"
+    replace(
+        app_theme,
+        """  ThemeData lightTheme(ColorScheme? lightColorScheme) {
+    final ColorScheme scheme = lightColorScheme ?? ColorScheme.fromSeed(seedColor: const Color(0xFF293CA0));
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
+      extensions: const <ThemeExtension<dynamic>>{ConnectionButtonTheme.light},
+    );
+  }
+
+  ThemeData darkTheme(ColorScheme? darkColorScheme) {
+    final ColorScheme scheme =
+        darkColorScheme ?? ColorScheme.fromSeed(seedColor: const Color(0xFF293CA0), brightness: Brightness.dark);
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: mode.trueBlack ? Colors.black : scheme.surface,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
+      extensions: const <ThemeExtension<dynamic>>{ConnectionButtonTheme.light},
+    );
+  }""",
+        """  // GC VPN brand blue (Design B). The passed system dynamic scheme is
+  // deliberately unused: brand colors in light and dark alike.
+  static const _brandBlue = Color(0xFF0B7FFF);
+
+  ThemeData lightTheme(ColorScheme? _) => _gcTheme(Brightness.light);
+
+  ThemeData darkTheme(ColorScheme? _) => _gcTheme(Brightness.dark);
+
+  ThemeData _gcTheme(Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    final scheme = ColorScheme.fromSeed(seedColor: _brandBlue, brightness: brightness).copyWith(
+      primary: dark ? const Color(0xFF4DA3FF) : _brandBlue,
+      onPrimary: Colors.white,
+      secondary: const Color(0xFF7C4DFF),
+      surface: dark ? const Color(0xFF0D1830) : Colors.white,
+      surfaceContainerLowest: dark ? const Color(0xFF0A1428) : Colors.white,
+      surfaceContainerLow: dark ? const Color(0xFF12203D) : const Color(0xFFF2F7FF),
+      surfaceContainer: dark ? const Color(0xFF16264A) : const Color(0xFFEAF2FF),
+      surfaceContainerHigh: dark ? const Color(0xFF1B2E57) : const Color(0xFFE0EDFF),
+      primaryContainer: dark ? const Color(0xFF123A6E) : const Color(0xFFDCEBFF),
+      onPrimaryContainer: dark ? const Color(0xFFD6E7FF) : const Color(0xFF063A75),
+      outlineVariant: dark ? const Color(0xFF2A3E66) : const Color(0xFFD7E6F7),
+    );
+    final scaffold = dark
+        ? (mode.trueBlack ? Colors.black : const Color(0xFF081226))
+        : const Color(0xFFF4F8FF);
+    final cardShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(24),
+      side: BorderSide(color: scheme.outlineVariant),
+    );
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: scaffold,
+      canvasColor: scaffold,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
+      appBarTheme: AppBarThemeData(
+        backgroundColor: Colors.transparent,
+        foregroundColor: scheme.onSurface,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+      ),
+      cardTheme: CardThemeData(
+        color: scheme.surface,
+        elevation: dark ? 0 : 2,
+        shadowColor: _brandBlue.withValues(alpha: .18),
+        surfaceTintColor: Colors.transparent,
+        shape: cardShape,
+        margin: EdgeInsets.zero,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: dark ? const Color(0xFF0D1830) : Colors.white,
+        elevation: dark ? 0 : 3,
+        shadowColor: _brandBlue.withValues(alpha: .18),
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: scheme.primaryContainer,
+        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: _brandBlue,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 52),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationThemeData(
+        filled: true,
+        fillColor: scheme.surfaceContainerLow,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(color: scheme.outlineVariant),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: _brandBlue, width: 2),
+        ),
+      ),
+      extensions: const <ThemeExtension<dynamic>>{ConnectionButtonTheme.light},
+    );
+  }""",
+    )
+
+    # Connect-button state colors follow the brand blue.
+    replace(
+        fork / "lib/core/theme/theme_extensions.dart",
+        "idleColor: Color(0xFF4a4d8b),",
+        "idleColor: Color(0xFF0B7FFF),",
+    )
+    connect = fork / "lib/features/home/widget/connection_button.dart"
+    text = connect.read_text(encoding="utf-8")
+    text = text.replace("const Color(0xFF455FE9)", "const Color(0xFF0B7FFF)")
+    # Design B face: solid blue circle, soft ring, white power icon. The
+    # eclipse painter still draws its glow behind it; buttonColor carries
+    # the state (blue idle/connecting, green connected, red failed).
+    gc_face = (
+        "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : "
+        "Padding(padding: const EdgeInsets.all(6), child: DecoratedBox(decoration: BoxDecoration("
+        "shape: BoxShape.circle, "
+        "gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, "
+        "colors: [buttonColor, Color.lerp(buttonColor, const Color(0xFF7C4DFF), .4)!]), "
+        "border: Border.all(color: buttonColor.withValues(alpha: .25), width: 10), "
+        "boxShadow: [BoxShadow(color: buttonColor.withValues(alpha: .35), blurRadius: 24, offset: const Offset(0, 10))]), "
+        "child: const Icon(Icons.power_settings_new_rounded, color: Colors.white, size: 62))),"
+    )
+    old_face = (
+        "child: useImage ? Padding(padding: const EdgeInsets.all(36), child: image.image()) : "
+        "Padding(padding: const EdgeInsets.all(14), child: ClipOval(child: "
+        "Image.asset('assets/images/gc-logo.png', fit: BoxFit.cover))),"
+    )
+    if old_face in text:
+        text = text.replace(old_face, gc_face, 1)
+    elif gc_face not in text:
+        fail("connect-button face anchor not found")
+    if "AnimatedText(label, style: theme.textTheme.titleMedium)" in text:
+        text = text.replace(
+            "AnimatedText(label, style: theme.textTheme.titleMedium)",
+            "AnimatedText(label, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600))",
+            1,
+        )
+    elif "theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)" not in text:
+        fail("connect-button label anchor not found")
+    connect.write_text(text, encoding="utf-8")
+
+    # Home: soft blue sky instead of the grey eclipse wash, roomier card.
+    home = fork / "lib/features/home/widget/home_page.dart"
+    text = home.read_text(encoding="utf-8")
+    for old, new in (
+        (
+            """                        colors: [
+                          Colors.white.withValues(alpha: .045),
+                          Colors.white.withValues(alpha: .015),
+                          Colors.white.withValues(alpha: 0),
+                        ],""",
+            """                        colors: [
+                          const Color(0xFF0B7FFF).withValues(alpha: .14),
+                          const Color(0xFF7C4DFF).withValues(alpha: .06),
+                          const Color(0xFF7C4DFF).withValues(alpha: 0),
+                        ],""",
+        ),
+        (
+            """                        colors: [
+                          Colors.white.withValues(alpha: .4),
+                          Colors.white.withValues(alpha: .12),
+                          Colors.white.withValues(alpha: 0),
+                        ],""",
+            """                        colors: [
+                          const Color(0xFF0B7FFF).withValues(alpha: .12),
+                          const Color(0xFF0B7FFF).withValues(alpha: .05),
+                          const Color(0xFF0B7FFF).withValues(alpha: 0),
+                        ],""",
+        ),
+        (
+            "margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),",
+            "margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),",
+        ),
+    ):
+        if old in text:
+            text = text.replace(old, new, 1)
+        elif new not in text:
+            fail(f"home Design B anchor not found: {old[:50]}")
+    home.write_text(text, encoding="utf-8")
+
+    # Server/profile card: rounder (24), soft shadow, bolder name. It already
+    # shows the data-usage bar and remaining time/expiry from subInfo, so no
+    # separate usage card or new provider is needed.
+    replace(
+        fork / "lib/core/model/constants.dart",
+        "static const radius = Radius.circular(16);",
+        "static const radius = Radius.circular(24);",
+    )
+    tile = fork / "lib/features/profile/widget/profile_tile.dart"
+    text = tile.read_text(encoding="utf-8")
+    for old, new in (
+        (
+            "side: profile.active ? BorderSide(color: theme.colorScheme.outline) : BorderSide.none,",
+            "side: BorderSide(color: theme.colorScheme.outlineVariant),",
+        ),
+        ("elevation: profile.active ? 0 : 1,", "elevation: theme.brightness == Brightness.dark ? 0 : 2,"),
+        (
+            "style: theme.textTheme.titleMedium,",
+            "style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),",
+        ),
+        (
+            "return LinearProgressIndicator(value: ratio, borderRadius: BorderRadius.circular(16), minHeight: 6);",
+            "return LinearProgressIndicator(\n"
+            "      value: ratio,\n"
+            "      borderRadius: BorderRadius.circular(16),\n"
+            "      minHeight: 8,\n"
+            "      color: const Color(0xFF0B7FFF),\n"
+            "      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,\n"
+            "    );",
+        ),
+    ):
+        if old in text:
+            text = text.replace(old, new, 1)
+        elif new not in text:
+            fail(f"profile tile Design B anchor not found: {old[:50]}")
+    tile.write_text(text, encoding="utf-8")
 
     # 5. Activation feature source
     dest = fork / "lib/features/activation"

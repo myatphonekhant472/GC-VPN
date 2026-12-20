@@ -42,7 +42,8 @@ chmod 600 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"
 chmod 700 "$BASE_DIR/gc-admin.sh"
 
 if [ ! -s "$ENV_FILE" ]; then
-    pepper="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    # od is absent on the Acer; hexdump/xxd/openssl fallbacks.
+    pepper="$(hexdump -v -e '1/1 "%02x"' -n 32 /dev/urandom 2>/dev/null || xxd -p -l 32 /dev/urandom 2>/dev/null | tr -d '\n' || openssl rand -hex 32 2>/dev/null)"
     [ "${#pepper}" -eq 64 ] || {
         echo 'Could not generate the activation pepper.' >&2
         exit 1

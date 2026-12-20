@@ -246,19 +246,25 @@ class PanelSyncTest(AdminTest):
             client = g.PanelClient()
             calls = []
 
+            state = {"expiryTime": 1, "enable": True}
             def fake_request(method, path, payload=None, form=False, raw=False):
                 calls.append((method, path, payload))
                 if path.startswith("/panel/api/clients/get/"):
                     raise g.PanelError("not found")
                 if path == "/panel/api/inbounds/list":
-                    return {"success": True, "obj": [{"id": 7, "settings":
-                        '{"clients":[{"id":"uuid-1","email":"a@b","totalGB":100,'
-                        '"expiryTime":1,"enable":true}]}'}]}
+                    import json as _j
+                    return {"success": True, "obj": [{"id": 7, "settings": _j.dumps(
+                        {"clients": [{"id": "uuid-1", "email": "a@b", "totalGB": 100,
+                                      **state}]})}]}
+                if path.startswith("/panel/api/inbounds/updateClient/"):
+                    import json as _j
+                    sent = _j.loads(payload["settings"])["clients"][0]
+                    state.update(expiryTime=sent["expiryTime"], enable=sent["enable"])
                 return {"success": True, "obj": None}
 
             client._request = fake_request
             client.update_client("a@b", expiry_ms=123000, enable=False)
-            last = calls[-1]
+            last = [c for c in calls if "updateClient" in c[1]][-1]
             self.assertEqual(last[1], "/panel/api/inbounds/updateClient/uuid-1")
             sent = __import__("json").loads(last[2]["settings"])["clients"][0]
             self.assertEqual(sent["expiryTime"], 123000)
@@ -268,3 +274,83 @@ class PanelSyncTest(AdminTest):
             self.assertNotIn("dummy-token", str(calls))
         finally:
             del os.environ["GC_PANEL_URL"], os.environ["GC_PANEL_TOKEN"]
+
+
+class PanelV3ReadBackTest(AdminTest):
+    """v3.12 clients/* shape: get -> {obj:{client:{...},inboundIds:[..]}}."""
+
+    def _client(self, persist=True):
+        os.environ["GC_PANEL_URL"] = "https://panel.example.invalid/secret"
+        os.environ["GC_PANEL_TOKEN"] = "dummy-token"
+        client = g.PanelClient()
+        state = {"email": "Toe Toe", "uuid": "u-1", "totalGB": 100,
+                 "expiryTime": 111, "enable": True, "subId": "s1"}
+        calls = []
+        def fake_request(method, path, payload=None, form=False, raw=False):
+            calls.append((method, path, payload))
+            if path.startswith("/panel/api/clients/get/"):
+                return {"success": True, "obj": {"client": dict(state),
+                        "inboundIds": [3], "traffic": {"up": 1}}}
+            if path.startswith("/panel/api/clients/update/"):
+                if persist:
+                    state.update(payload)
+                return {"success": True, "obj": None}
+            return {"success": True, "obj": None}
+        client._request = fake_request
+        return client, state, calls
+
+    def tearDown(self):
+        os.environ.pop("GC_PANEL_URL", None)
+        os.environ.pop("GC_PANEL_TOKEN", None)
+
+    def test_v3_update_persists_and_whitelists(self):
+        client, state, calls = self._client()
+        client.update_client("Toe Toe", expiry_ms=999000, enable=True)
+        upd = [c for c in calls if "/clients/update/" in c[1]][0]
+        self.assertEqual(upd[2]["expiryTime"], 999000)
+        self.assertEqual(upd[2]["totalGB"], 100)
+        self.assertNotIn("traffic", upd[2])
+        self.assertNotIn("inboundIds", upd[2])
+        self.assertEqual(state["expiryTime"], 999000)
+
+    def test_v3_silent_drop_is_surfaced(self):
+        client, state, calls = self._client(persist=False)
+        with self.assertRaises(g.PanelError):
+            client.update_client("Toe Toe", expiry_ms=999000, enable=True)
+
+
+class ResyncTest(AdminTest):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakePanel()
+        self.old = g.panel_client
+        g.panel_client = lambda: self.fake
+
+    def tearDown(self):
+        g.panel_client = self.old
+
+    def test_resync_links_and_pushes_without_adding_days(self):
+        # Row created before sync existed: no panel_email.
+        g.create_code("Old User", "vless", DUMMY_VLESS, 120, 1, "Basic")
+        row = [r for r in g.list_customers() if r["customer"] == "Old User"][0]
+        self.assertEqual(row["panel_email"], "")
+        cookie = self.login(); csrf, _ = self.csrf(cookie)
+        status, _, page = self.req("POST", "/admin/resync",
+            {"csrf": csrf, "id": row["id"], "panel_email": "olduser"}, cookie)
+        self.assertEqual(status, 200, page)
+        after = [r for r in g.list_customers() if r["id"] == row["id"]][0]
+        self.assertEqual(after["expires_at"], row["expires_at"])  # no days added
+        self.assertEqual(after["panel_email"], "olduser")
+        self.assertEqual(after["panel_sync"], "synced")
+        self.assertEqual(self.fake.calls[-1],
+                         ("update", "olduser", row["expires_at"] * 1000, True))
+
+    def test_extend_unlinked_warns(self):
+        g.create_code("NoLink", "vless", DUMMY_VLESS, 30, 1, "Basic")
+        row = [r for r in g.list_customers() if r["customer"] == "NoLink"][0]
+        cookie = self.login(); csrf, _ = self.csrf(cookie)
+        status, _, page = self.req("POST", "/admin/extend",
+            {"csrf": csrf, "id": row["id"], "days": 90}, cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("Resync", page)
+        self.assertEqual(self.fake.calls, [])  # nothing pushed to panel

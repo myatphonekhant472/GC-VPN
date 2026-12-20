@@ -335,21 +335,40 @@ class PanelClient:
                     return dict(client), inbound.get("id"), "legacy"
         raise PanelError(f"3x-ui မှာ client '{email}' မတွေ့ပါ — email စစ်ပါ")
 
+    # Fields the v3 clients/update endpoint replaces wholesale; sending the
+    # raw get payload back can carry nested traffic/inboundIds objects the
+    # panel silently mishandles, so whitelist editable client fields.
+    _CLIENT_FIELDS = ("email", "uuid", "password", "auth", "flow", "security",
+                      "totalGB", "expiryTime", "limitIp", "tgId", "subId",
+                      "comment", "reset", "enable", "groupName", "adTag")
+
     def update_client(self, email, expiry_ms=None, enable=None):
         client, inbound_id, mode = self.get_client(email)
         if expiry_ms is not None:
             client["expiryTime"] = int(expiry_ms)
         if enable is not None:
             client["enable"] = bool(enable)
+        client["email"] = email
         q = urllib.parse.quote(email, safe="")
         if mode == "clients":
-            self._api("POST", f"/panel/api/clients/update/{q}", client)
+            payload = {k: client[k] for k in self._CLIENT_FIELDS if k in client}
+            self._api("POST", f"/panel/api/clients/update/{q}", payload)
         else:
-            client_id = client.get("id") or client.get("password") or email
+            client_id = client.get("id") or client.get("uuid") or client.get("password") or email
             self._api("POST",
                       f"/panel/api/inbounds/updateClient/{urllib.parse.quote(str(client_id), safe='')}",
                       {"id": inbound_id,
                        "settings": json.dumps({"clients": [client]})})
+        # Read-back: some panel builds return success without persisting
+        # (e.g. client with no attached inbound). Never claim success blind.
+        after, _, _ = self.get_client(email)
+        if expiry_ms is not None and int(after.get("expiryTime") or 0) != int(expiry_ms):
+            raise PanelError(
+                "3x-ui က success ပြပေမယ့် expiry မပြောင်းပါ "
+                f"(panel expiryTime={after.get('expiryTime')}) — "
+                "client email နဲ့ inbound ချိတ်ထားလား စစ်ပါ")
+        if enable is not None and bool(after.get("enable")) != bool(enable):
+            raise PanelError("3x-ui က success ပြပေမယ့် enable မပြောင်းပါ — client email စစ်ပါ")
 
     def reset_traffic(self, email):
         client, inbound_id, mode = self.get_client(email)
@@ -363,6 +382,12 @@ class PanelClient:
 
 def panel_client():
     return PanelClient() if panel_configured() else None
+
+
+def _set_panel_email(row_id, email):
+    conn = connect()
+    conn.execute("UPDATE codes SET panel_email=? WHERE rowid=?", (email, row_id))
+    conn.commit(); conn.close()
 
 
 def _set_panel_sync(row_id, status):
@@ -521,6 +546,12 @@ def _dashboard_page(session, notice=""):
 <div><label>ရက်တိုးမယ်</label><input type=number name=days value=30 min=1 max=3650 required></div>
 <label style="font-weight:400"><input type=checkbox name=reset_traffic value=1 checked style=width:auto> GB reset</label>
 <button class=small>Extend</button></form>
+<form method=post action=/admin/resync class=row>
+<input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
+<div><label>3x-ui client email</label>
+<input name=panel_email value="{html.escape(r['panel_email'] or r['customer'], quote=True)}"
+ maxlength=120 autocomplete=off autocapitalize=off spellcheck=false></div>
+<button class="small grey">Resync to panel</button></form>
 <form method=post action=/admin/reset-devices style=display:inline>
 <input type=hidden name=csrf value={csrf}><input type=hidden name=id value={r['id']}>
 <button class="small grey">Reset devices</button></form>
@@ -706,7 +737,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._redirect_admin([self._cookie_header("", 0)])
         if path == "/admin/create":
             return self._admin_create(session, form)
-        if path in ("/admin/revoke", "/admin/extend", "/admin/reset-devices"):
+        if path in ("/admin/revoke", "/admin/extend", "/admin/reset-devices", "/admin/resync"):
             try:
                 row_id = int(form.get("id", ""))
                 days = int(form.get("days", "30"))
@@ -726,6 +757,25 @@ class Handler(BaseHTTPRequestHandler):
                         _set_panel_sync(row_id, "revoke sync failed")
                         return self._html(502, _dashboard_page(session,
                             f"Backend revoke ပြီးပါပြီ၊ ဒါပေမယ့် 3x-ui ပိတ်တာ မအောင်မြင်ပါ: {e}"))
+            elif path == "/admin/resync":
+                row = _row(row_id)
+                if row is None:
+                    return self._html(404, _dashboard_page(session, "Customer မတွေ့ပါ။"))
+                email = form.get("panel_email", "").strip() or row["panel_email"] or row["customer"]
+                client = panel_client()
+                if not client:
+                    return self._html(502, _dashboard_page(session,
+                        "3x-ui sync မချိတ်ရသေးပါ — gc-admin panel-setup အရင် run ပါ။"))
+                try:
+                    client.update_client(email, expiry_ms=row["expires_at"] * 1000,
+                                         enable=not row["revoked"])
+                except PanelError as e:
+                    _set_panel_sync(row_id, "resync failed")
+                    return self._html(502, _dashboard_page(session,
+                        f"Resync မအောင်မြင်ပါ (backend မပြောင်းထားပါ): {e}"))
+                _set_panel_email(row_id, email)
+                _set_panel_sync(row_id, "synced")
+                notice = "Backend expiry ကို 3x-ui ဆီ resync လုပ်ပြီးပါပြီ (ရက် ထပ်မတိုးထားပါ)။"
             elif path == "/admin/reset-devices":
                 reset_devices_by_id(row_id)
                 notice = "Devices reset လုပ်ပြီးပါပြီ။"
@@ -753,6 +803,10 @@ class Handler(BaseHTTPRequestHandler):
                 notice = f"{days} ရက် တိုးပြီးပါပြီ။"
                 if client and row["panel_email"]:
                     notice += " 3x-ui ပါ တိုးပြီးပါပြီ။"
+                elif client:
+                    _set_panel_sync(row_id, "not linked — resync လိုပါတယ်")
+                    notice += (" သတိ: ဒီ customer က 3x-ui နဲ့ မချိတ်ထားလို့ panel expiry "
+                               "မတိုးပါ — အောက်က Resync to panel ကို နှိပ်ပါ။")
             return self._html(200, _dashboard_page(session, notice))
         return self._json(404, {"error": "not_found"})
 

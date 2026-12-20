@@ -18,10 +18,11 @@ download() {
     url="$1"
     destination="$2"
     temporary="$destination.tmp.$$"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$temporary"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$temporary" "$url"
+    # wget first: curl on the Acer hits TLS EOF through PassWall fake-IP.
+    if command -v wget >/dev/null 2>&1 && wget -qO "$temporary" "$url"; then
+        :
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 "$url" -o "$temporary"
     else
         echo 'curl or wget is required.' >&2
         exit 1

@@ -89,7 +89,7 @@ jobs:
           storePassword=$GC_KEYSTORE_PASSWORD
           keyPassword=$GC_KEY_PASSWORD
           keyAlias=$GC_KEY_ALIAS
-          storeFile=gc-vpn-release.jks
+          storeFile=../gc-vpn-release.jks
           EOF
             echo "Release signing configured."
           else

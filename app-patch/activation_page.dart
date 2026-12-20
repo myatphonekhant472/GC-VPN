@@ -3,7 +3,7 @@
 //
 // Customers can either:
 // 1. enter a GC activation code, which fetches their config from the backend; or
-// 2. paste a VLESS (vless://) or Outline (ss://) key directly.
+// 2. paste a subscription link (https://...), VLESS (vless://) or Outline (ss://) key directly.
 //
 // Both paths hand the config to Hiddify's existing profile importer.
 import 'package:material_ui/material_ui.dart';
@@ -74,8 +74,11 @@ class _ActivationPageState extends State<ActivationPage> {
   Future<void> _submitKey() async {
     final key = _keyController.text.trim();
     if (key.isEmpty || _busy) return;
-    if (!key.startsWith('vless://') && !key.startsWith('ss://')) {
-      setState(() => _keyError = 'VLESS သို့မဟုတ် Outline key အမှန် ထည့်ပါ။');
+    if (!key.startsWith('vless://') &&
+        !key.startsWith('ss://') &&
+        !key.startsWith('https://') &&
+        !key.startsWith('http://')) {
+      setState(() => _keyError = 'Subscription link သို့မဟုတ် key အမှန် ထည့်ပါ။');
       return;
     }
     setState(() {
@@ -154,13 +157,13 @@ class _ActivationPageState extends State<ActivationPage> {
             ),
             const SizedBox(height: 32),
             const Text(
-              'VPN Key တိုက်ရိုက်ထည့်ပါ',
+              'Subscription Link / Key ထည့်ပါ',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             const Text(
-              'VLESS သို့မဟုတ် Outline key ကို paste လုပ်ပါ။',
+              'GC IT Solutions က ပေးတဲ့ subscription link သို့မဟုတ် key ကို paste လုပ်ပါ။',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -171,7 +174,7 @@ class _ActivationPageState extends State<ActivationPage> {
               minLines: 3,
               maxLines: 5,
               decoration: InputDecoration(
-                hintText: 'vless://... သို့မဟုတ် ss://...',
+                hintText: 'https://... သို့မဟုတ် vless://...',
                 border: const OutlineInputBorder(),
                 errorText: _keyError,
               ),
@@ -181,7 +184,7 @@ class _ActivationPageState extends State<ActivationPage> {
               height: 52,
               child: OutlinedButton(
                 onPressed: _busy ? null : _submitKey,
-                child: _busyOrText('Key ထည့်မယ်'),
+                child: _busyOrText('ထည့်မယ်'),
               ),
             ),
           ],

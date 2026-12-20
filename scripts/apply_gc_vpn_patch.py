@@ -267,6 +267,151 @@ def main() -> None:
         elif new not in text:
             fail(f"logo anchor not found in {rel}")
 
+    # 4f. Customer lockdown: after first-launch activation/key entry, customers
+    # cannot add another profile, share/copy/view the key or config, edit the
+    # profile, or see which protocol/setup a server uses. Subscription update
+    # (sync) stays, so renewals still reach the app.
+    def lockdown(rel, pairs):
+        path = fork / rel
+        text = path.read_text(encoding="utf-8")
+        for old, new in pairs:
+            if old in text:
+                text = text.replace(old, new, 1)
+            elif new not in text:
+                fail(f"lockdown anchor not found in {rel}: {old[:60]}")
+        path.write_text(text, encoding="utf-8")
+
+    # Home: no add-profile (+) button.
+    home = fork / "lib/features/home/widget/home_page.dart"
+    text = home.read_text(encoding="utf-8")
+    text, n = re.subn(
+        r"          Semantics\(\n            key: const ValueKey\(\"profile_add_button\"\).*?\n          \),\n",
+        "",
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if n != 1 and "profile_add_button" in text:
+        fail("home add-profile button anchor not found")
+    home.write_text(text, encoding="utf-8")
+
+    lockdown(
+        "lib/features/profile/widget/profile_tile.dart",
+        [
+            (
+                "final showActionButton = profile is RemoteProfileEntity || !isMain;",
+                "final showActionButton = profile is RemoteProfileEntity;",
+            ),
+            (
+                """      if (isMain) {
+        if (Breakpoint(context).isMobile()) {
+          ref.read(bottomSheetsNotifierProvider.notifier).showProfilesOverview();
+        } else {
+          context.goNamed('profiles');
+        }
+        return;
+      }""",
+                """      if (isMain) {
+        return;
+      }""",
+            ),
+            (
+                "child: ProfileActionButton(profile, !isMain, squareBottom: showLinks),",
+                "child: ProfileActionButton(profile, false, squareBottom: showLinks),",
+            ),
+            (
+                """    final Widget? trailing = isMain
+        ? const Icon(Icons.arrow_drop_down_rounded)
+        : profile.pinned""",
+                """    final Widget? trailing = isMain
+        ? null
+        : profile.pinned""",
+            ),
+        ],
+    )
+
+    # Settings: no import/export menu (config export leaks the setup), no
+    # subscription/chain sections (add-profile and profile-choice surfaces).
+    settings = fork / "lib/features/settings/overview/settings_page.dart"
+    text = settings.read_text(encoding="utf-8")
+    text, n = re.subn(
+        r"        actions: \[\n          MenuAnchor\(.*?\n          const Gap\(8\),\n        \],",
+        "        actions: const [Gap(8)],",
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if n != 1 and "exportJsonClipboard" in text.split("body:")[0]:
+        fail("settings import/export menu anchor not found")
+    text, n = re.subn(
+        r"          SettingsSection\(\n            title: t\.pages\.settings\.subscription\.title,.*?\n          \),\n          const ChainSection\(\),\n",
+        "",
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if n != 1 and "const ChainSection()," in text:
+        fail("settings subscription/chain anchor not found")
+    settings.write_text(text, encoding="utf-8")
+
+    # Proxy list/card: hide protocol/setup type, disable proxy-info (config) view.
+    for rel in (
+        "lib/features/proxy/widget/proxy_tile.dart",
+        "lib/features/proxy/active/active_proxy_card.dart",
+    ):
+        path = fork / rel
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(
+            r"ProxyTypeLabel\([^)]*\)",
+            "const SizedBox.shrink()",
+            text,
+        )
+        text = re.sub(
+            r"ProxyTypeLabel\(\s*proxy\.typeWithoutStatus,.*?style: faded \? TextStyle\(color: theme\.colorScheme\.onSurfaceVariant\.withValues\(alpha: _fadedAlpha\)\) : null,\s*\)",
+            "const SizedBox.shrink()",
+            text,
+            flags=re.S,
+        )
+        text = re.sub(
+            r"ProxyTypeLabel\(\s*hop\?\.type \?\? card\.hopMode\.present\(t\),\s*style: theme\.textTheme\.labelMedium\?\.copyWith\(color: s\.onSurfaceVariant\),\s*\)",
+            "const SizedBox.shrink()",
+            text,
+            flags=re.S,
+        )
+        text = text.replace(
+            "onLongPress: () async => await ref.read(dialogNotifierProvider.notifier).showProxyInfo(outboundInfo: proxy),",
+            "onLongPress: null,",
+        )
+        text = text.replace(
+            "await ref.read(dialogNotifierProvider.notifier).showProxyInfo(outboundInfo: server);",
+            "",
+        )
+        text = text.replace(
+            ": () => ref.read(dialogNotifierProvider.notifier).showProxyInfo(outboundInfo: hop),",
+            ": null,",
+        )
+        text = text.replace("onLongPress: () => context.goNamed('chainOptions'),", "onLongPress: null,")
+        if "showProxyInfo" in text:
+            fail(f"proxy-info surface remains in {rel}")
+        path.write_text(text, encoding="utf-8")
+
+    # Deep links must not add profiles after activation either.
+    routing = fork / "lib/core/router/go_router/routing_config_notifier.dart"
+    text = routing.read_text(encoding="utf-8")
+    text = re.sub(
+        r"            WidgetsBinding\.instance\.addPostFrameCallback\(\n              \(_\) =>\n                  ref\.read\(bottomSheetsNotifierProvider\.notifier\)\.showAddProfile\(url: url, triggeredByDeepLink: true\),\n            \);\n",
+        "",
+        text,
+    )
+    text = re.sub(
+        r"          WidgetsBinding\.instance\.addPostFrameCallback\(\n            \(_\) => ref\.read\(bottomSheetsNotifierProvider\.notifier\)\.showAddProfile\(url: url, triggeredByDeepLink: true\),\n          \);\n",
+        "",
+        text,
+    )
+    if "showAddProfile(url: url" in text:
+        fail("deep-link add-profile surface remains")
+    routing.write_text(text, encoding="utf-8")
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

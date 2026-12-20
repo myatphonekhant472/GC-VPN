@@ -410,6 +410,44 @@ def main() -> None:
     )
     if "showAddProfile(url: url" in text:
         fail("deep-link add-profile surface remains")
+    # No profile (e.g. key deleted) -> back to the activation/link entry screen,
+    # never an empty home where outside keys could be added.
+    text = text.replace(
+        """    final bool showProfilesAction;
+    if (isMobileBreakpoint == true) {
+      showProfilesAction = false;
+    } else {
+      showProfilesAction = ref.watch(hasAnyProfileProvider).value ?? false;
+    }""",
+        """    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value;
+    final bool showProfilesAction;
+    if (isMobileBreakpoint == true) {
+      showProfilesAction = false;
+    } else {
+      showProfilesAction = hasAnyProfile ?? false;
+    }""",
+        1,
+    )
+    text = text.replace(
+        """        } else if (state.matchedLocation == '/intro') {
+          // Intro is completed
+          // Current page in '/intro'""",
+        """        } else if (state.matchedLocation == '/intro') {
+          if (hasAnyProfile == false) return null;
+          // Intro is completed
+          // Current page in '/intro'""",
+        1,
+    )
+    if "hasAnyProfile == false) {\n          return '/intro';" not in text:
+        text = text.replace(
+            """        } else if (url != null && isHomeWidgetLink(Uri.parse(url))) {""",
+            """        } else if (hasAnyProfile == false) {
+          return '/intro';
+        } else if (url != null && isHomeWidgetLink(Uri.parse(url))) {""",
+            1,
+        )
+    if "hasAnyProfile == false) {\n          return '/intro';" not in text:
+        fail("no-profile redirect anchor not found")
     routing.write_text(text, encoding="utf-8")
 
     # 5. Activation feature source

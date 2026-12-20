@@ -352,6 +352,19 @@ def main() -> None:
     )
     if n != 1 and "const ChainSection()," in text:
         fail("settings subscription/chain anchor not found")
+    # GC: button back to activation/link entry to replace the key.
+    if "Key အသစ် ထည့်မယ်" not in text:
+        text, n = re.subn(
+            r"(      body: ListView\(\n        children: \[\n)",
+            r"\1          SettingsSection(\n"
+            r"            title: 'Key အသစ် ထည့်မယ်',\n"
+            r"            icon: Icons.key_rounded,\n"
+            r"            subtitle: const Text('Activation code / Subscription link အသစ် ထည့်ရန်'),\n"
+            r"            onTap: () => context.go('/intro?replace=1'),\n"
+            r"          ),\n",
+            text, count=1)
+        if n != 1:
+            fail("settings replace-key anchor not found")
     settings.write_text(text, encoding="utf-8")
 
     # Proxy list/card: hide protocol/setup type, disable proxy-info (config) view.
@@ -483,7 +496,7 @@ def main() -> None:
     final gcNeedsActivation = hasAnyProfile == false || gcProfileInvalid;""",
             1,
         )
-        text = text.replace("if (hasAnyProfile == false) return null;", "if (gcNeedsActivation) return null;", 1)
+        text = text.replace("if (hasAnyProfile == false) return null;", "if (gcNeedsActivation || state.uri.queryParameters['replace'] == '1') return null;", 1)
         text = text.replace(
             "} else if (hasAnyProfile == false) {\n          return '/intro';",
             "} else if (gcNeedsActivation) {\n          return '/intro';",

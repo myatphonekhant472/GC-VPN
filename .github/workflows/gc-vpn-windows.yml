@@ -1,6 +1,6 @@
-name: Build GC VPN Windows
+name: Build GC Bridge Windows
 
-# Builds the GC VPN Windows portable ZIP + Inno Setup installer in CI:
+# Builds the GC Bridge Windows portable ZIP + Inno Setup installer in CI:
 #   1. checks out this repo (patch + backend + assets)
 #   2. checks out pinned upstream hiddify/hiddify-app into fork/
 #   3. applies scripts/apply_gc_vpn_patch.py (rebrand + activation)
@@ -19,9 +19,9 @@ on:
         required: true
         default: "https://activate.gcworld.me"
       version:
-        description: "GC VPN version (name+code, e.g. 1.0.3+4)"
+        description: "GC Bridge version (name+code, e.g. 1.0.5+6)"
         required: true
-        default: "1.0.3+4"
+        default: "1.0.5+6"
 
 env:
   UPSTREAM_REPO: hiddify/hiddify-app
@@ -29,13 +29,13 @@ env:
   UPSTREAM_REF: 397221b5ced7571f168b0337a879d485fcc1009b
   FLUTTER_VERSION: 3.50.3
   ACTIVATE_URL: ${{ inputs.activate_url || 'https://activate.gcworld.me' }}
-  GC_VERSION: ${{ inputs.version || '1.0.3+4' }}
+  GC_VERSION: ${{ inputs.version || '1.0.5+6' }}
 
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Check out GC VPN repo
+      - name: Check out GC Bridge repo
         uses: actions/checkout@v4
 
       - name: Check out pinned upstream Hiddify
@@ -52,7 +52,7 @@ jobs:
           git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
           git -C fork submodule update --init --recursive
 
-      - name: Apply GC VPN patch
+      - name: Apply GC Bridge patch
         shell: bash
         run: python scripts/apply_gc_vpn_patch.py fork --version "$GC_VERSION"
 
@@ -88,25 +88,25 @@ jobs:
           ls build/windows/x64/runner/Release/
 
       # Task Manager shows each helper's PE FileDescription, so rewrite
-      # the core helpers' version strings + icon to GC VPN. Filenames
+      # the core helpers' version strings + icon to GC Bridge. Filenames
       # HiddifyAdmin.exe / HiddifyCore.exe stay: the core DLL looks them
-      # up by exact name. The engine file itself is GCVPNCore.exe (patch
+      # up by exact name. The engine file itself is GCBridgeCore.exe (patch
       # 4l). The Windows service name inside the DLL cannot change here.
       - name: Rebrand core helper descriptions
         shell: pwsh
         run: |
           $src = "fork/build/windows/x64/runner/Release"
-          if (-not (Test-Path "$src/GCVPNCore.exe")) { throw "GCVPNCore.exe missing in $src" }
+          if (-not (Test-Path "$src/GCBridgeCore.exe")) { throw "GCBridgeCore.exe missing in $src" }
           Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile rcedit.exe
           $helpers = @(
-            @{ File = "GCVPNCore.exe";   Desc = "GC VPN Core" },
-            @{ File = "HiddifyAdmin.exe"; Desc = "GC VPN Service" },
-            @{ File = "HiddifyCore.exe";  Desc = "GC VPN" }
+            @{ File = "GCBridgeCore.exe"; Desc = "GC Bridge Core" },
+            @{ File = "HiddifyAdmin.exe"; Desc = "GC Bridge Service" },
+            @{ File = "HiddifyCore.exe";  Desc = "GC Bridge" }
           )
           foreach ($h in $helpers) {
             $path = Join-Path $src $h.File
             if (-not (Test-Path $path)) { Write-Host "skip missing $($h.File)"; continue }
-            & .\rcedit.exe $path --set-version-string "FileDescription" $h.Desc --set-version-string "CompanyName" "GC IT Solutions" --set-version-string "ProductName" "GC VPN" --set-version-string "LegalCopyright" "Copyright (C) GC IT Solutions. Based on Hiddify (GPL-3.0)." --set-icon "assets\gc-vpn-icon.ico"
+            & .\rcedit.exe $path --set-version-string "FileDescription" $h.Desc --set-version-string "CompanyName" "GC IT Solutions" --set-version-string "ProductName" "GC Bridge" --set-version-string "LegalCopyright" "Copyright (C) GC IT Solutions. Based on Hiddify (GPL-3.0)." --set-icon "assets\gc-vpn-icon.ico"
             if ($LASTEXITCODE -ne 0) { throw "rcedit failed on $($h.File)" }
             Write-Host "rebranded $($h.File)"
           }
@@ -116,9 +116,9 @@ jobs:
         run: |
           $version = ($env:GC_VERSION -split '\+')[0]
           $src = "fork/build/windows/x64/runner/Release"
-          if (-not (Test-Path "$src/GCVPN.exe")) { throw "GCVPN.exe missing in $src" }
+          if (-not (Test-Path "$src/GCBridge.exe")) { throw "GCBridge.exe missing in $src" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path "$src/*" -DestinationPath "dist/GC-VPN-Windows-$version.zip" -Force
+          Compress-Archive -Path "$src/*" -DestinationPath "dist/GC-Bridge-Windows-$version.zip" -Force
           Get-ChildItem dist
 
       - name: Build Inno Setup installer
@@ -143,9 +143,9 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: gc-vpn-windows-${{ env.GC_VERSION }}
+          name: gc-bridge-windows-${{ env.GC_VERSION }}
           path: |
-            dist/GC-VPN-Windows-*.zip
-            dist/GC-VPN-Windows-Setup-*.exe
+            dist/GC-Bridge-Windows-*.zip
+            dist/GC-Bridge-Windows-Setup-*.exe
           if-no-files-found: error
           retention-days: 30

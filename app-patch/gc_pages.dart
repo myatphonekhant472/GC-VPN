@@ -6,6 +6,7 @@
 // No IP/protocol is shown; plan/GB/expiry come from the real profile
 // subscription info and the activation response stored in preferences.
 import 'package:go_router/go_router.dart';
+import 'package:hiddify/utils/platform_utils.dart';
 import 'package:hiddify/utils/uri_utils.dart';
 import 'package:hiddify/core/model/constants.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
@@ -553,6 +554,9 @@ class GcPerAppTile extends StatelessWidget {
   const GcPerAppTile({super.key});
   @override
   Widget build(BuildContext context) {
+    // Per-app proxy lists Android packages; on Windows/desktop there is
+    // no installed-apps list to pick from, so hide the tile entirely.
+    if (!PlatformUtils.isAndroid) return const SizedBox.shrink();
     final s = GcStrings.of(context);
     return ListTile(
       leading: const Icon(Icons.apps_rounded),

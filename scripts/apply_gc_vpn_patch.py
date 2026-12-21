@@ -1220,6 +1220,63 @@ def main() -> None:
 ];""",
     )
 
+    # 4j. Windows desktop (2026-12-21): exe name, window title/size,
+    # version-resource strings, app + tray icons, installer metadata.
+    # Core binaries (hiddify-core.dll, HiddifyAdmin.exe for TUN elevation,
+    # HiddifyCoreEngine.exe) keep upstream names: the core looks for its
+    # helpers by those names. Tray + auto-start already exist upstream
+    # (tray_manager / launch_at_startup) and use Constants.appName.
+    win_cmake = fork / "windows/CMakeLists.txt"
+    replace(win_cmake, 'set(BINARY_NAME "Hiddify")', 'set(BINARY_NAME "GCVPN")')
+    replace(win_cmake, "project(hiddify LANGUAGES CXX)", "project(gcvpn LANGUAGES CXX)")
+    win_main = fork / "windows/runner/main.cpp"
+    replace(win_main, 'L"HiddifyMutex"', 'L"GCVPNMutex"')
+    replace(win_main, 'FindWindowA(NULL, "Hiddify")', 'FindWindowA(NULL, "GC VPN")')
+    replace(win_main, 'SendAppLinkToInstance(L"Hiddify")', 'SendAppLinkToInstance(L"GC VPN")')
+    replace(win_main, 'window.Create(L"Hiddify", origin, size)',
+            'window.Create(L"GC VPN", origin, size)')
+    replace(win_main, "Win32Window::Size size(1280, 720);",
+            "Win32Window::Size size(1100, 760);")
+    win_rc = fork / "windows/runner/Runner.rc"
+    replace(win_rc, 'VALUE "CompanyName", "Hiddify"',
+            'VALUE "CompanyName", "GC IT Solutions"')
+    replace(win_rc, 'VALUE "FileDescription", "Hiddify"',
+            'VALUE "FileDescription", "GC VPN"')
+    replace(win_rc, 'VALUE "LegalCopyright", "Copyright (C) 2023 Hiddify.com. All rights reserved."',
+            'VALUE "LegalCopyright", "Copyright (C) GC IT Solutions. Based on Hiddify (GPL-3.0)."')
+    replace(win_rc, 'VALUE "OriginalFilename", "Hiddify.exe"',
+            'VALUE "OriginalFilename", "GCVPN.exe"')
+    # Portable launcher (future zip layout): point at the renamed exe.
+    launcher = fork / "windows/launcher/main.cpp"
+    if launcher.is_file():
+        replace(launcher, 'L"\\\\Hiddify.exe"', 'L"\\\\GCVPN.exe"', required=False)
+        replace(launcher, 'L"Hiddify could not be started:', 'L"GC VPN could not be started:',
+                required=False)
+        replace(launcher, 'MessageBoxW(nullptr, message.c_str(), L"Hiddify"',
+                'MessageBoxW(nullptr, message.c_str(), L"GC VPN"', required=False)
+    # Installer metadata (fastforge exe target, if used later).
+    exe_cfg = fork / "windows/packaging/exe/make_config.yaml"
+    if exe_cfg.is_file():
+        replace(exe_cfg, "publisher_name: Hiddify", "publisher_name: GC IT Solutions",
+                required=False)
+        replace(exe_cfg, "display_name: Hiddify", "display_name: GC VPN", required=False)
+        replace(exe_cfg, 'install_dir_name: "{autopf64}\\\\Hiddify"',
+                'install_dir_name: "{autopf64}\\\\GC VPN"', required=False)
+    # Icons: GC logo for the exe and every tray state (one mark for all
+    # states in v1; connected/disconnected still differ by tooltip/menu).
+    ico = ROOT / "assets/gc-vpn-icon.ico"
+    if not ico.is_file():
+        encoded = ROOT / "assets/gc-vpn-icon.ico.b64"
+        if not encoded.is_file():
+            fail(f"missing {ico} and {encoded}")
+        ico.write_bytes(base64.b64decode(encoded.read_text(encoding="utf-8")))
+    shutil.copyfile(ico, fork / "windows/runner/resources/app_icon.ico")
+    tray_dir = fork / "assets/images"
+    for tray in tray_dir.glob("tray_icon*.ico"):
+        shutil.copyfile(ico, tray)
+    for tray in tray_dir.glob("tray_icon*.png"):
+        shutil.copyfile(icon, tray)
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

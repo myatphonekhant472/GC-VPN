@@ -68,6 +68,20 @@ class GcStrings {
   String get updateServer => _t('Update server', 'Server update လုပ်ရန်');
   String get updateServerSub =>
       _t('Refresh your server config', 'Server config ကို အသစ်ပြန်ယူရန်');
+  String get checkUpdate => _t('Check for updates', 'Update စစ်ရန်');
+  String get updateTitle => _t('Update available', 'Update အသစ် ရှိပါတယ်');
+  String updateBody(String version) => _t(
+        'GC VPN v$version is available. Tap Update to download it. '
+            'Your activation code and settings stay as they are.',
+        'GC VPN v$version ထွက်ပါပြီ။ Download လုပ်ရန် Update ကို နှိပ်ပါ။ '
+            'Activation code နဲ့ settings များ မပျက်ပါ။',
+      );
+  String get updateNow => _t('Update', 'Update လုပ်မည်');
+  String get updateLater => _t('Later', 'နောက်မှ');
+  String updateUpToDate(String version) => _t(
+        'You are on the latest version (v$version).',
+        'နောက်ဆုံး version (v$version) ကို သုံးနေပါတယ်။',
+      );
   String get help => _t('Help / Report a bug', 'အကူအညီ / Bug report ရန်');
   String get footerLine => _t(
         'Singapore • Pi-hole • Fewer ads',
@@ -106,6 +120,10 @@ class GcStrings {
         'device_limit' => _t(
             'Device limit reached.',
             'Device အရေအတွက် ပြည့်သွားပါပြီ။',
+          ),
+        'rate_limited' => _t(
+            'Too many attempts. Please wait a few minutes and try again.',
+            'အကြိမ်များသွားပါပြီ။ မိနစ်အနည်းငယ် စောင့်ပြီး ပြန်ကြိုးစားပါ။',
           ),
         _ => _t(
             'No internet connection. Please try again.',

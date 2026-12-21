@@ -24,6 +24,7 @@ import 'package:hiddify/core/localization/translations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gc_strings.dart';
+import 'gc_update.dart';
 
 const gcBlue = Color(0xFF0B7FFF);
 const gcPurple = Color(0xFF7C4DFF);
@@ -353,6 +354,9 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
   void initState() {
     super.initState();
     _maybeAutoConnect();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) gcCheckUpdateOnLaunch(context);
+    });
   }
 
   /// Auto-connect on app launch (Settings toggle, default off).

@@ -1414,6 +1414,60 @@ def _code_page(code, customer):
 <p><a href=/admin>← Admin page သို့ ပြန်သွားမယ်</a></p>""")
 
 
+# --- App update check -------------------------------------------------------
+# The app asks this backend (activate.gcworld.me, reachable without another
+# VPN) instead of the GitHub API directly: unauthenticated GitHub API is
+# rate-limited per IP and Myanmar CGNAT shares IPs across many customers.
+# The backend fetches the latest GitHub release server-side and caches it.
+GITHUB_LATEST_RELEASE = (
+    "https://api.github.com/repos/myatphonekhant472/GC-VPN/releases/latest")
+_version_cache = {"at": 0.0, "data": None}
+VERSION_CACHE_SECONDS = 3600
+
+
+def _fetch_latest_release():
+    req = urllib.request.Request(GITHUB_LATEST_RELEASE, headers={
+        "User-Agent": "gc-activation",
+        "Accept": "application/vnd.github+json",
+    })
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def latest_version(fetch=_fetch_latest_release, now=None):
+    """{latest, android_url, windows_url} for the app update check.
+
+    Cached for an hour; on fetch failure the stale cache is served, or
+    latest=None (app stays silent) when nothing is cached yet.
+    """
+    now = time.time() if now is None else now
+    if _version_cache["data"] and now - _version_cache["at"] < VERSION_CACHE_SECONDS:
+        return _version_cache["data"]
+    try:
+        rel = fetch()
+        tag = str(rel.get("tag_name", "")).strip().lstrip("vV")
+        if not tag:
+            raise ValueError("no tag")
+        android_url = windows_url = None
+        for asset in rel.get("assets", []):
+            name = str(asset.get("name", ""))
+            url = asset.get("browser_download_url")
+            if name == "app-arm64-v8a-release.apk":
+                android_url = url
+            elif name.startswith("GC-VPN-Windows-Setup-") and name.endswith(".exe"):
+                windows_url = url
+        data = {"latest": tag, "android_url": android_url,
+                "windows_url": windows_url}
+    except Exception as e:  # noqa: BLE001 - update check must never break
+        print(f"version fetch failed: {type(e).__name__}", file=sys.stderr,
+              flush=True)
+        if _version_cache["data"]:
+            return _version_cache["data"]
+        return {"latest": None, "android_url": None, "windows_url": None}
+    _version_cache.update(at=now, data=data)
+    return data
+
+
 # --- HTTP server -----------------------------------------------------------
 _hits = {}        # ip -> [timestamps] for /v1/activate
 _sub_hits = {}    # ip -> [timestamps] for /v1/sub/<token>
@@ -1518,6 +1572,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self._json(200, {"ok": True})
+        elif path == "/v1/version":
+            self._json(200, latest_version())
         elif path.startswith("/v1/sub/"):
             if self._rate_limited(_sub_hits, self._client_ip(), 60, RATE_WINDOW):
                 return self._json(429, {"error": "rate_limited"})

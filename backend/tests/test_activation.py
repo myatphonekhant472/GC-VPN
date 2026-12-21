@@ -976,3 +976,39 @@ class FetchSubscriptionErrorTest(unittest.TestCase):
         self.assertIn("sni_eq_host=no", joined)
         self.assertIn("host_eq_panel=no", joined)
         self.assertIn("host_eq_sub=no", joined)
+
+
+class LatestVersionTest(unittest.TestCase):
+    def setUp(self):
+        g._version_cache.update(at=0.0, data=None)
+
+    def _release(self):
+        return {"tag_name": "v1.0.4", "assets": [
+            {"name": "app-arm64-v8a-release.apk",
+             "browser_download_url": "https://example.invalid/app.apk"},
+            {"name": "app-release.apk",
+             "browser_download_url": "https://example.invalid/universal.apk"},
+            {"name": "GC-VPN-Windows-Setup-1.0.4.exe",
+             "browser_download_url": "https://example.invalid/setup.exe"},
+        ]}
+
+    def test_parses_tag_and_assets_and_caches(self):
+        calls = []
+        def fetch():
+            calls.append(1)
+            return self._release()
+        data = g.latest_version(fetch=fetch, now=1000.0)
+        self.assertEqual(data["latest"], "1.0.4")
+        self.assertEqual(data["android_url"], "https://example.invalid/app.apk")
+        self.assertEqual(data["windows_url"], "https://example.invalid/setup.exe")
+        g.latest_version(fetch=fetch, now=1000.0 + 60)
+        self.assertEqual(len(calls), 1)  # cached within the hour
+
+    def test_fetch_failure_silent_then_stale_cache(self):
+        def boom():
+            raise OSError("down")
+        data = g.latest_version(fetch=boom, now=2000.0)
+        self.assertIsNone(data["latest"])
+        g.latest_version(fetch=self._release, now=3000.0)
+        stale = g.latest_version(fetch=boom, now=3000.0 + 7200)
+        self.assertEqual(stale["latest"], "1.0.4")

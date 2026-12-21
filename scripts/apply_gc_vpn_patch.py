@@ -1070,8 +1070,16 @@ def main() -> None:
         text = text.replace(
             "import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';",
             "import 'package:hiddify/features/activation/gc_pages.dart';\n"
+            "import 'package:hiddify/features/activation/gc_update.dart';\n"
             "import 'package:hiddify/features/common/general_pref_tiles.dart';\n"
             "import 'package:hiddify/features/kill_switch/widget/kill_switch_page.dart';",
+            1,
+        )
+    if "gc_update.dart" not in text:
+        text = text.replace(
+            "import 'package:hiddify/features/activation/gc_pages.dart';",
+            "import 'package:hiddify/features/activation/gc_pages.dart';\n"
+            "import 'package:hiddify/features/activation/gc_update.dart';",
             1,
         )
     # Convert literal GC sections from earlier patch versions to widgets.
@@ -1100,6 +1108,7 @@ def main() -> None:
         tiles = anchor + (
             "          const ThemeModePrefTile(),\n"
             "          const GcUpdateServerTile(),\n"
+            "          const GcCheckUpdateTile(),\n"
             "          const GcPerAppTile(),\n"
             "          const GcAutoConnectTile(),\n"
             "          const GcHelpTile(),\n"
@@ -1107,6 +1116,12 @@ def main() -> None:
         if anchor not in text:
             fail("settings GC tiles anchor not found")
         text = text.replace(anchor, tiles, 1)
+    if "GcCheckUpdateTile" not in text:
+        anchor = "          const GcUpdateServerTile(),\n"
+        if anchor not in text:
+            fail("settings update tile anchor not found")
+        text = text.replace(
+            anchor, anchor + "          const GcCheckUpdateTile(),\n", 1)
     if "GcSettingsFooter" not in text:
         anchor = (
             "            SettingsSection(\n"
@@ -1331,7 +1346,7 @@ COMPONENT Runtime OPTIONAL RENAME GCVPNCore.exe)""",
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)
-    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart", "gc_pages.dart", "gc_strings.dart"):
+    for name in ("activation_client.dart", "activation_page.dart", "activation_gate.dart", "gc_pages.dart", "gc_strings.dart", "gc_update.dart"):
         src = ROOT / "app-patch" / name
         if not src.is_file():
             fail(f"missing {src}")

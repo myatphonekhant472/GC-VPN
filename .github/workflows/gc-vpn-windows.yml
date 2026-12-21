@@ -73,7 +73,7 @@ jobs:
           echo "core version: $CORE_VERSION"
           mkdir -p hiddify-core/bin
           curl -fL --retry 5 --retry-delay 5 --retry-all-errors \
-            "https://github.com/hiddify/hiddify-core/releases/download/v$CORE_VERSION/hiddify-core-windows-amd64.tar.gz" \
+            "https://github.com/hiddify/hiddify-core/releases/download/v$CORE_VERSION/hiddify-lib-windows-amd64.tar.gz" \
             | tar xz -C hiddify-core/bin/
           ls hiddify-core/bin/
 

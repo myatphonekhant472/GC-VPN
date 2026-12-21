@@ -87,6 +87,30 @@ jobs:
             --dart-define=GC_ACTIVATE_URL="$ACTIVATE_URL"
           ls build/windows/x64/runner/Release/
 
+      # Task Manager shows each helper's PE FileDescription, so rewrite
+      # the core helpers' version strings + icon to GC VPN. Filenames
+      # HiddifyAdmin.exe / HiddifyCore.exe stay: the core DLL looks them
+      # up by exact name. The engine file itself is GCVPNCore.exe (patch
+      # 4l). The Windows service name inside the DLL cannot change here.
+      - name: Rebrand core helper descriptions
+        shell: pwsh
+        run: |
+          $src = "fork/build/windows/x64/runner/Release"
+          if (-not (Test-Path "$src/GCVPNCore.exe")) { throw "GCVPNCore.exe missing in $src" }
+          Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile rcedit.exe
+          $helpers = @(
+            @{ File = "GCVPNCore.exe";   Desc = "GC VPN Core" },
+            @{ File = "HiddifyAdmin.exe"; Desc = "GC VPN Service" },
+            @{ File = "HiddifyCore.exe";  Desc = "GC VPN" }
+          )
+          foreach ($h in $helpers) {
+            $path = Join-Path $src $h.File
+            if (-not (Test-Path $path)) { Write-Host "skip missing $($h.File)"; continue }
+            & .\rcedit.exe $path --set-version-string "FileDescription" $h.Desc --set-version-string "CompanyName" "GC IT Solutions" --set-version-string "ProductName" "GC VPN" --set-version-string "LegalCopyright" "Copyright (C) GC IT Solutions. Based on Hiddify (GPL-3.0)." --set-icon "assets\gc-vpn-icon.ico"
+            if ($LASTEXITCODE -ne 0) { throw "rcedit failed on $($h.File)" }
+            Write-Host "rebranded $($h.File)"
+          }
+
       - name: Package portable ZIP
         shell: pwsh
         run: |

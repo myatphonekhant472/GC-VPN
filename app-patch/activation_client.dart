@@ -1,6 +1,7 @@
 // GC VPN activation client — original code for the GC VPN fork.
 // Drop into the fork at: lib/features/activation/activation_client.dart
 // No customer key is embedded in the app; the config is fetched per code.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -20,7 +21,8 @@ class ActivationResult {
 
 class ActivationException implements Exception {
   const ActivationException(this.code);
-  final String code; // invalid_code | expired | revoked | device_limit | network
+  final String
+  code; // invalid_code | expired | revoked | device_limit | network
   @override
   String toString() => 'ActivationException($code)';
 }
@@ -36,19 +38,26 @@ class ActivationClient {
 
   static String newDeviceId() {
     final rnd = Random.secure();
-    return List.generate(16, (_) => rnd.nextInt(256))
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
+    return List.generate(
+      16,
+      (_) => rnd.nextInt(256),
+    ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
   Future<ActivationResult> activate(String code) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    // Overall cap, not just connect: a stalled response must surface as a
+    // network error instead of leaving the button spinning forever.
+    const cap = Duration(seconds: 20);
     try {
-      final req = await client.postUrl(Uri.parse('$baseUrl/v1/activate'));
+      final req = await client
+          .postUrl(Uri.parse('$baseUrl/v1/activate'))
+          .timeout(cap);
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({'code': code.trim(), 'device_id': deviceId}));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
+      final resp = await req.close().timeout(cap);
+      final body = await resp.transform(utf8.decoder).join().timeout(cap);
       final data = jsonDecode(body) as Map<String, dynamic>;
       if (resp.statusCode != 200) {
         throw ActivationException(data['error'] as String? ?? 'network');
@@ -58,12 +67,17 @@ class ActivationClient {
         protocol: data['protocol'] as String,
         plan: data['plan'] as String,
         expiresAt: DateTime.fromMillisecondsSinceEpoch(
-            (data['expires_at'] as int) * 1000),
+          (data['expires_at'] as int) * 1000,
+        ),
       );
-    } on SocketException {
+    } on ActivationException {
+      rethrow;
+    } catch (_) {
+      // Socket/TLS/timeout/non-JSON (e.g. a Cloudflare error page): all mean
+      // "try again", and none may escape uncaught past the activation page.
       throw const ActivationException('network');
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 }

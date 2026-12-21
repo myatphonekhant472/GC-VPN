@@ -634,6 +634,75 @@ class SubscriptionProxyTest(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertNotIn(b"panel.example", body)
 
+    def test_direct_uri_linked_serves_gb_via_proxy(self):
+        # Real VLESS URI in admin connects but shows no GB: linked codes
+        # must go through the proxy so panel userinfo reaches the app.
+        import base64 as _b64
+        import json as _json
+        inbound = {
+            "protocol": "vless", "port": 443, "enable": True,
+            "settings": _json.dumps({"clients": [{
+                "id": "11111111-2222-4333-8444-555555555555",
+                "email": "gbuser", "totalGB": 107374182400,
+                "expiryTime": 1893456000000}]}),
+            "clientStats": [{"email": "gbuser", "up": 1073741824,
+                             "down": 2147483648, "total": 107374182400,
+                             "expiryTime": 1893456000000}],
+        }
+
+        class FakePanel:
+            def list_inbounds(self):
+                return [inbound]
+
+        code = g.create_code("GB User", "vless", DUMMY_VLESS, 30, 1,
+                             "Basic", panel_email="gbuser")
+        status, payload = g.activate(code, "phone-1")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["subscription_path"].startswith("/v1/sub/"))
+        self.assertNotIn("example.invalid", payload["config"])
+        token = payload["subscription_path"].split("/")[-1]
+        old_panel_client = g.panel_client
+        g.panel_client = lambda: FakePanel()
+        try:
+            status, body, headers = g.subscription(token)
+        finally:
+            g.panel_client = old_panel_client
+        self.assertEqual(status, 200)
+        self.assertEqual(_b64.b64decode(body).decode().strip(),
+                         DUMMY_VLESS)
+        self.assertIn("upload=1073741824",
+                      headers["subscription-userinfo"])
+        self.assertIn("download=2147483648",
+                      headers["subscription-userinfo"])
+        self.assertIn("total=107374182400",
+                      headers["subscription-userinfo"])
+        self.assertIn("expire=1893456000",
+                      headers["subscription-userinfo"])
+
+    def test_direct_uri_panel_missing_still_connects(self):
+        # Wrong/blank panel client must not break connecting: URI is
+        # still served, just without GB until the email is fixed.
+        import base64 as _b64
+
+        class EmptyPanel:
+            def list_inbounds(self):
+                return []
+
+        code = g.create_code("No GB", "vless", DUMMY_VLESS, 30, 1,
+                             "Basic", panel_email="ghostuser")
+        _, payload = g.activate(code, "phone-1")
+        token = payload["subscription_path"].split("/")[-1]
+        old_panel_client = g.panel_client
+        g.panel_client = lambda: EmptyPanel()
+        try:
+            status, body, headers = g.subscription(token)
+        finally:
+            g.panel_client = old_panel_client
+        self.assertEqual(status, 200)
+        self.assertEqual(_b64.b64decode(body).decode().strip(),
+                         DUMMY_VLESS)
+        self.assertNotIn("subscription-userinfo", headers)
+
     def test_panel_fallback_builds_reality_uri(self):
         import json as _json
         inbound = {

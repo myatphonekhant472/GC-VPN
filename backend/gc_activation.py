@@ -176,6 +176,11 @@ def _is_subscription_url(config: str) -> bool:
     return config.strip().lower().startswith(("https://", "http://"))
 
 
+def _is_direct_uri(config: str) -> bool:
+    return config.strip().lower().startswith(
+        ("vless://", "trojan://", "ss://"))
+
+
 def _sub_token_hash(token: str) -> str:
     return hmac.new(pepper(), ("sub:" + token).encode(), hashlib.sha256).hexdigest()
 
@@ -196,8 +201,11 @@ def activate(code: str, device_id: str):
     later subscription updates only ever talk to activate.gcworld.me, and
     this backend fetches the real subscription server-side. The token is
     random, only its HMAC hash is stored, and revoke/expiry/reset-devices
-    all cut it off. Direct vless:// / ss:// configs need no fetch and are
-    returned as before.
+    all cut it off. A direct vless:// URI linked to a 3x-ui client
+    (panel_email set) also goes through the proxy: the URI alone carries
+    no GB/expiry, so /v1/sub serves it in subscription format with
+    subscription-userinfo from the panel API and the app shows usage.
+    Unlinked direct keys are returned as before.
     """
     if not code or not device_id:
         return 400, {"error": "code and device_id required"}
@@ -240,7 +248,8 @@ def activate(code: str, device_id: str):
         "plan": row["plan"],
         "expires_at": row["expires_at"],
     }
-    if _is_subscription_url(config):
+    if _is_subscription_url(config) or (
+            _is_direct_uri(config) and (row["panel_email"] or "").strip()):
         token = secrets.token_urlsafe(32)
         conn.execute("UPDATE devices SET sub_token_hash=?"
                      " WHERE code_hash=? AND device_hash=?",
@@ -583,6 +592,50 @@ def fetch_subscription(url: str):
         raise SubscriptionError("subscription empty")
     return body, {k: headers[k] for k in SUB_HEADERS if k in headers}
 
+def _panel_userinfo_headers(row):
+    """subscription-userinfo headers from 3x-ui clientStats, or {}.
+
+    For direct-URI codes: the stored URI connects, but GB/expiry only
+    exist in the panel. Never raises -- a panel hiccup must not break
+    connecting, it only hides usage until the next subscription update.
+    """
+    email = (row["panel_email"] or "").strip()
+    if not email:
+        return {}
+    try:
+        client_api = panel_client()
+        if client_api is None:
+            return {}
+        stats, client_rec = None, {}
+        for inbound in client_api.list_inbounds():
+            settings = _json_obj(inbound.get("settings"))
+            for client in settings.get("clients") or []:
+                if client.get("email") == email:
+                    client_rec = client
+            for stat in inbound.get("clientStats") or []:
+                if stat.get("email") == email:
+                    stats = stat
+        if stats is None and not client_rec:
+            print("subscription userinfo: panel client not found",
+                  file=sys.stderr, flush=True)
+            return {}
+        up = int((stats or {}).get("up") or 0)
+        down = int((stats or {}).get("down") or 0)
+        total = int((stats or {}).get("total")
+                    or client_rec.get("totalGB") or 0)
+        expiry_ms = int((stats or {}).get("expiryTime")
+                        or client_rec.get("expiryTime") or 0)
+        return {"subscription-userinfo":
+                f"upload={up}; download={down}; total={total}; "
+                f"expire={expiry_ms // 1000 if expiry_ms else int(row['expires_at'])}",
+                "profile-title": "GC VPN",
+                "profile-update-interval": "12"}
+    except Exception as e:  # noqa: BLE001 - sanitized log only
+        print(f"subscription userinfo failed: {type(e).__name__}",
+              file=sys.stderr, flush=True)
+        return {}
+
+
 def subscription(token: str):
     """Return (status, body_bytes, headers) for /v1/sub/<token>."""
     if not token or len(token) > 128:
@@ -603,7 +656,10 @@ def subscription(token: str):
     except (UnicodeDecodeError, ValueError):
         return 500, b'{"error": "config_unavailable"}', {}
     if not _is_subscription_url(config):
-        return 200, (config + "\n").encode(), {}
+        # Direct URI via proxy: base64 body like a 3x-ui subscription
+        # (plain text imports zero proxies) + GB/expiry from the panel.
+        body = base64.b64encode((config + "\n").encode())
+        return 200, body, _panel_userinfo_headers(row)
     try:
         body, headers = fetch_subscription(config)
     except SubscriptionError as e:
@@ -1337,7 +1393,7 @@ def _dashboard_page(session, notice="", error=False):
 <input type=number name=days value=30 min=1 max=3650 required></div>
 <div><label>Device အရေအတွက်</label>
 <input type=number name=devices value=1 min=1 max=20 required></div></div>
-<label>3x-ui client email (VLESS အတွက်၊ မထည့်ရင် နာမည်သုံးမယ်)</label>
+<label>3x-ui client email (VLESS အတွက် GB/expiry ပြဖို့ လိုပါတယ်၊ မထည့်ရင် နာမည်သုံးမယ်)</label>
 <input name=panel_email maxlength=120 autocomplete=off autocapitalize=off spellcheck=false>
 <label>VPN key / subscription link</label>
 <textarea name=key rows=3 required autocomplete=off autocapitalize=off spellcheck=false></textarea>
@@ -1779,7 +1835,11 @@ def main(argv=None):
             raise SystemExit(f"no active code for {args.customer}")
         config = decrypt_config(row["config"], row["code_hash"]).strip()
         if not _is_subscription_url(config):
-            print("stored config is a direct key (no upstream fetch needed)")
+            headers = _panel_userinfo_headers(row)
+            print("stored config is a direct key; served via proxy "
+                  f"userinfo={'subscription-userinfo' in headers}"
+                  + ("" if headers else
+                     " (panel_email မှန်မမှန် စစ်ပါ)"))
         else:
             parsed = urllib.parse.urlparse(config)
             port = parsed.port or (443 if parsed.scheme == "https" else 80)

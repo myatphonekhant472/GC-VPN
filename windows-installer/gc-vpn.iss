@@ -49,9 +49,15 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; Upgrades from builds before the engine rename: remove the old-named
+; proxy engine so only GCVPNCore.exe remains.
+Type: files; Name: "{app}\HiddifyCoreEngine.exe"
+
 [Files]
 ; Whole Release folder: GCVPN.exe, flutter DLLs, data\, and the core
-; helpers (HiddifyAdmin.exe / HiddifyCoreEngine.exe) the TUN mode needs.
+; helpers (GCVPNCore.exe, plus HiddifyAdmin.exe / HiddifyCore.exe whose
+; filenames the core DLL looks up by exact name) the TUN mode needs.
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

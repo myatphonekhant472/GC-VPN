@@ -1222,9 +1222,10 @@ def main() -> None:
 
     # 4j. Windows desktop (2026-12-21): exe name, window title/size,
     # version-resource strings, app + tray icons, installer metadata.
-    # Core binaries (hiddify-core.dll, HiddifyAdmin.exe for TUN elevation,
-    # HiddifyCoreEngine.exe) keep upstream names: the core looks for its
-    # helpers by those names. Tray + auto-start already exist upstream
+    # Core binaries hiddify-core.dll and HiddifyAdmin.exe (TUN elevation)
+    # keep upstream names: the core DLL looks for HiddifyAdmin.exe by that
+    # exact name. The proxy engine is renamed in 4l below. Tray +
+    # auto-start already exist upstream
     # (tray_manager / launch_at_startup) and use Constants.appName.
     win_cmake = fork / "windows/CMakeLists.txt"
     replace(win_cmake, 'set(BINARY_NAME "Hiddify")', 'set(BINARY_NAME "GCVPN")')
@@ -1299,6 +1300,32 @@ def main() -> None:
         adaptive,
         "import 'package:hiddify/features/stats/widget/side_bar_stats_overview.dart';\n",
         "",
+    )
+
+    # 4l. Rename the Windows proxy engine HiddifyCoreEngine.exe ->
+    # GCVPNCore.exe (2026-12-21, Myat: background Hiddify name visible).
+    # Safe: only the app launches it, by the path in core_process.dart;
+    # hiddify-core.dll contains no reference to the engine name (checked
+    # in the v6.1.0 binary). NOT renamed: HiddifyAdmin.exe and
+    # HiddifyCore.exe/HiddifyCli.exe -- the core DLL looks for
+    # HiddifyAdmin.exe by exact name to install the TUN service
+    # ("HiddifyAdmin.exe could not be found"), and the console launcher
+    # is likewise located by name. The Windows service name
+    # (HiddifyAdminBG) is hardcoded inside hiddify-core.dll and cannot
+    # change without rebuilding the core. Task Manager's Processes tab
+    # shows each helper's PE FileDescription, so the Windows workflow
+    # rewrites those strings + icon to GC VPN with rcedit after build.
+    replace(
+        win_cmake,
+        """install(FILES "../hiddify-core/bin/HiddifyCoreEngine.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
+COMPONENT Runtime OPTIONAL)""",
+        """install(FILES "../hiddify-core/bin/HiddifyCoreEngine.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
+COMPONENT Runtime OPTIONAL RENAME GCVPNCore.exe)""",
+    )
+    replace(
+        fork / "lib/hiddifycore/core_interface/core_process.dart",
+        "path = p.join(directory, 'HiddifyCoreEngine.exe');",
+        "path = p.join(directory, 'GCVPNCore.exe');",
     )
 
     # 5. Activation feature source

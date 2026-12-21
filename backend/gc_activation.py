@@ -325,25 +325,131 @@ def _fetch_error_reason(e: Exception) -> str:
     return type(reason).__name__
 
 
+# PassWall fake-IP DNS answers with addresses in this range; traffic to
+# them must be intercepted by PassWall, but Docker-bridge traffic from
+# the container is not, so connects are refused/unreachable. When that
+# happens, resolve the real A record over DNS-over-HTTPS instead. The
+# DoH endpoints are IP literals so they need no DNS themselves (their
+# certificates are valid for the literal addresses).
+FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+DOH_ENDPOINTS = (
+    ("doh-cloudflare", "https://1.1.1.1/dns-query"),
+    ("doh-google", "https://8.8.8.8/resolve"),
+)
+DOH_TIMEOUT = 8
+_doh_cache = {}  # host -> (expires_at, [ipv4, ...], source_label)
+
+
+def _is_fake_ip(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip) in FAKE_IP_NET
+    except ValueError:
+        return False
+
+
+def _doh_fetch_json(url: str):
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/dns-json",
+        "User-Agent": SUB_USER_AGENT,
+    })
+    with urllib.request.urlopen(req, timeout=DOH_TIMEOUT) as resp:
+        return json.loads(resp.read(65536).decode("utf-8", "replace"))
+
+
+def _doh_resolve_ipv4(host: str):
+    """Real A records via DoH; returns ([ipv4, ...], source_label).
+
+    Only global, non-fake addresses are accepted, so a poisoned answer
+    cannot point the fetch at LAN/loopback. Labels only are logged --
+    never the host or the resolved addresses.
+    """
+    cached = _doh_cache.get(host)
+    if cached and cached[0] > time.time():
+        return list(cached[1]), cached[2]
+    query = urllib.parse.urlencode({"name": host, "type": "A"})
+    for label, base in DOH_ENDPOINTS:
+        try:
+            data = _doh_fetch_json(f"{base}?{query}")
+        except Exception:
+            continue
+        ips = []
+        for answer in data.get("Answer") or []:
+            if answer.get("type") != 1:
+                continue
+            ip = str(answer.get("data", "")).strip()
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            if addr.version == 4 and addr.is_global \
+                    and addr not in FAKE_IP_NET and ip not in ips:
+                ips.append(ip)
+        if ips:
+            _doh_cache[host] = (time.time() + 300, ips, label)
+            return list(ips), label
+    return [], None
+
+
+def _connect_to_ipv4(ips, port: int, timeout: float):
+    last = None
+    for ip in ips:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect((ip, port))
+            return sock
+        except OSError as e:
+            last = e
+            sock.close()
+    if last is not None:
+        raise last
+    raise OSError("no IPv4 address for upstream host")
+
+
+def _system_ipv4(host: str, port: int):
+    infos = socket.getaddrinfo(host, port, socket.AF_INET,
+                               socket.SOCK_STREAM)
+    ips = []
+    for _family, _socktype, _proto, _canon, sockaddr in infos:
+        if sockaddr[0] not in ips:
+            ips.append(sockaddr[0])
+    return ips
+
+
 def _connect_ipv4(host: str, port: int, timeout: float):
     """TCP-connect via an IPv4 address only.
 
     The Acer/container has no IPv6 route, but DNS may return AAAA first
     and Python then fails with errno 101 (Network unreachable) instead
     of falling back. Resolve AF_INET explicitly and try each address.
+    PassWall fake-IP answers (198.18.0.0/15) are not routable from the
+    container, so fake answers -- or a refused/unreachable connect --
+    fall back to a DoH-resolved real address. SNI/Host/TLS hostname
+    stay the original DNS name (handled by the connection classes).
     """
-    infos = socket.getaddrinfo(host, port, socket.AF_INET,
-                               socket.SOCK_STREAM)
+    try:
+        system_ips = _system_ipv4(host, port)
+    except OSError:
+        system_ips = []
+    real_ips = [ip for ip in system_ips if not _is_fake_ip(ip)]
     last = None
-    for family, socktype, proto, _canon, sockaddr in infos:
-        sock = socket.socket(family, socktype, proto)
-        sock.settimeout(timeout)
+    if real_ips:
         try:
-            sock.connect(sockaddr)
-            return sock
+            return _connect_to_ipv4(real_ips, port, timeout)
         except OSError as e:
             last = e
-            sock.close()
+            if getattr(e, "errno", None) not in (101, 111):
+                raise
+    # Fake-IP DNS (or refused/unreachable): resolve the real address.
+    doh_ips, source = _doh_resolve_ipv4(host)
+    if doh_ips:
+        print(f"subscription proxy: dns via {source}",
+              file=sys.stderr, flush=True)
+        return _connect_to_ipv4(doh_ips, port, timeout)
+    if system_ips and not real_ips:
+        # DoH blocked too: try the fake addresses anyway (works if
+        # PassWall interception ever covers the container bridge).
+        return _connect_to_ipv4(system_ips, port, timeout)
     if last is not None:
         raise last
     raise OSError("no IPv4 address for upstream host")
@@ -375,8 +481,33 @@ class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
                             context=self._context)
 
 
+def _dns_source_label(host: str) -> str:
+    """Which resolver yields a usable IPv4 (diagnostic; no IPs shown)."""
+    try:
+        system_ips = _system_ipv4(host, 443)
+    except OSError:
+        system_ips = []
+    if any(not _is_fake_ip(ip) for ip in system_ips):
+        return "system"
+    _ips, source = _doh_resolve_ipv4(host)
+    if source:
+        return f"fake-ip, {source}" if system_ips else source
+    return "fake-ip, doh failed" if system_ips else "unresolved"
+
+
 def _family_reachable(host: str, port: int, family) -> bool:
-    """TCP reachability per address family (diagnostic; no IPs shown)."""
+    """TCP reachability per address family (diagnostic; no IPs shown).
+
+    IPv4 goes through _connect_ipv4 so fake-IP DNS + DoH fallback are
+    reflected instead of always reporting unreachable.
+    """
+    if family == socket.AF_INET:
+        try:
+            sock = _connect_ipv4(host, port, 5)
+        except OSError:
+            return False
+        sock.close()
+        return True
     try:
         infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
     except OSError:
@@ -1343,6 +1474,7 @@ def main(argv=None):
             parsed = urllib.parse.urlparse(config)
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
             print(f"upstream: scheme={parsed.scheme} port={port}")
+            print(f"dns: {_dns_source_label(parsed.hostname)}")
             for label, family in (("ipv4", socket.AF_INET),
                                   ("ipv6", socket.AF_INET6)):
                 ok = _family_reachable(parsed.hostname, port, family)

@@ -635,3 +635,75 @@ class FetchSubscriptionErrorTest(unittest.TestCase):
             socket.getaddrinfo, socket.socket = real_gai, real_sock
         self.assertEqual(seen["family"], socket.AF_INET)
         self.assertEqual(seen["addr"], ("203.0.113.7", 2096))
+
+    def test_fake_ip_dns_falls_back_to_doh(self):
+        # PassWall fake-IP (198.18.0.0/15) is unroutable from the
+        # container: connect must use the DoH-resolved real address.
+        import socket
+        connected = []
+        real_gai, real_sock = socket.getaddrinfo, socket.socket
+        real_doh = g._doh_resolve_ipv4
+        class FakeSock:
+            def settimeout(self, t): pass
+            def connect(self, addr): connected.append(addr)
+            def close(self): pass
+        def fake_gai(host, port, family, socktype):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("198.18.0.42", port))]
+        socket.getaddrinfo = fake_gai
+        socket.socket = lambda *a: FakeSock()
+        g._doh_resolve_ipv4 = lambda host: (["203.0.113.9"],
+                                            "doh-cloudflare")
+        try:
+            g._connect_ipv4("panel.example.invalid", 2096, 5)
+        finally:
+            socket.getaddrinfo, socket.socket = real_gai, real_sock
+            g._doh_resolve_ipv4 = real_doh
+        self.assertEqual(connected, [("203.0.113.9", 2096)])
+
+    def test_refused_connect_falls_back_to_doh(self):
+        import socket
+        connected = []
+        real_gai, real_sock = socket.getaddrinfo, socket.socket
+        real_doh = g._doh_resolve_ipv4
+        class FakeSock:
+            def settimeout(self, t): pass
+            def connect(self, addr):
+                connected.append(addr)
+                if addr[0] == "203.0.113.7":
+                    raise ConnectionRefusedError(111, "refused")
+            def close(self): pass
+        def fake_gai(host, port, family, socktype):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("203.0.113.7", port))]
+        socket.getaddrinfo = fake_gai
+        socket.socket = lambda *a: FakeSock()
+        g._doh_resolve_ipv4 = lambda host: (["203.0.113.9"],
+                                            "doh-google")
+        try:
+            g._connect_ipv4("panel.example.invalid", 2096, 5)
+        finally:
+            socket.getaddrinfo, socket.socket = real_gai, real_sock
+            g._doh_resolve_ipv4 = real_doh
+        self.assertEqual(connected, [("203.0.113.7", 2096),
+                                     ("203.0.113.9", 2096)])
+
+    def test_doh_resolve_filters_non_global(self):
+        real_fetch = g._doh_fetch_json
+        g._doh_cache.clear()
+        def fake_fetch(url):
+            self.assertIn("name=panel.example.invalid", url)
+            return {"Answer": [
+                {"type": 5, "data": "alias.example.invalid."},
+                {"type": 1, "data": "192.168.1.5"},
+                {"type": 1, "data": "198.18.0.9"},
+                {"type": 1, "data": "45.33.32.156"},
+            ]}
+        g._doh_fetch_json = fake_fetch
+        try:
+            ips, source = g._doh_resolve_ipv4("panel.example.invalid")
+        finally:
+            g._doh_fetch_json = real_fetch
+            g._doh_cache.clear()
+        self.assertEqual(ips, ["45.33.32.156"])
+        self.assertEqual(source, "doh-cloudflare")

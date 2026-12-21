@@ -58,7 +58,7 @@ download "$RAW_BASE/gc_activation.py" "$APP_DIR/gc_activation.py"
 download "$RAW_BASE/Dockerfile" "$APP_DIR/Dockerfile"
 download "$RAW_BASE/gc-admin.sh" "$BASE_DIR/gc-admin.sh"
 # Fail loudly instead of silently rebuilding the old image from stale files.
-require_marker "$APP_DIR/gc_activation.py" '_connect_ipv4'
+require_marker "$APP_DIR/gc_activation.py" '_doh_resolve_ipv4'
 require_marker "$BASE_DIR/gc-admin.sh" 'sub-test'
 echo "Downloaded backend files verified (cache-bust $CACHE_BUST)."
 chmod 644 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"

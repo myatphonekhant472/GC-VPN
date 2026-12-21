@@ -613,3 +613,25 @@ class FetchSubscriptionErrorTest(unittest.TestCase):
             g._open_subscription = old
         self.assertIn(b"vless://dummy", body)
         self.assertEqual(calls, [False, True])  # verified first, then fallback
+
+    def test_connect_ipv4_forces_af_inet(self):
+        # Acer has no IPv6 route: AAAA-first DNS gave errno 101.
+        import socket
+        seen = {}
+        real_gai, real_sock = socket.getaddrinfo, socket.socket
+        class FakeSock:
+            def settimeout(self, t): pass
+            def connect(self, addr): seen["addr"] = addr
+            def close(self): pass
+        def fake_gai(host, port, family, socktype):
+            seen["family"] = family
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("203.0.113.7", port))]
+        socket.getaddrinfo = fake_gai
+        socket.socket = lambda *a: FakeSock()
+        try:
+            g._connect_ipv4("panel.example.invalid", 2096, 5)
+        finally:
+            socket.getaddrinfo, socket.socket = real_gai, real_sock
+        self.assertEqual(seen["family"], socket.AF_INET)
+        self.assertEqual(seen["addr"], ("203.0.113.7", 2096))

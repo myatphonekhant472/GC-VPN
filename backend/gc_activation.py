@@ -325,14 +325,82 @@ def _fetch_error_reason(e: Exception) -> str:
     return type(reason).__name__
 
 
+def _connect_ipv4(host: str, port: int, timeout: float):
+    """TCP-connect via an IPv4 address only.
+
+    The Acer/container has no IPv6 route, but DNS may return AAAA first
+    and Python then fails with errno 101 (Network unreachable) instead
+    of falling back. Resolve AF_INET explicitly and try each address.
+    """
+    infos = socket.getaddrinfo(host, port, socket.AF_INET,
+                               socket.SOCK_STREAM)
+    last = None
+    for family, socktype, proto, _canon, sockaddr in infos:
+        sock = socket.socket(family, socktype, proto)
+        sock.settimeout(timeout)
+        try:
+            sock.connect(sockaddr)
+            return sock
+        except OSError as e:
+            last = e
+            sock.close()
+    if last is not None:
+        raise last
+    raise OSError("no IPv4 address for upstream host")
+
+
+class _IPv4HTTPConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = _connect_ipv4(self.host, self.port,
+                                  self.timeout or SUB_TIMEOUT)
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        raw = _connect_ipv4(self.host, self.port,
+                            self.timeout or SUB_TIMEOUT)
+        # SNI + certificate hostname stay the original DNS name.
+        self.sock = self._context.wrap_socket(raw,
+                                              server_hostname=self.host)
+
+
+class _IPv4HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_IPv4HTTPConnection, req)
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_IPv4HTTPSConnection, req,
+                            context=self._context)
+
+
+def _family_reachable(host: str, port: int, family) -> bool:
+    """TCP reachability per address family (diagnostic; no IPs shown)."""
+    try:
+        infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for fam, socktype, proto, _canon, sockaddr in infos[:3]:
+        sock = socket.socket(fam, socktype, proto)
+        sock.settimeout(5)
+        try:
+            sock.connect(sockaddr)
+            sock.close()
+            return True
+        except OSError:
+            sock.close()
+    return False
+
+
 def _open_subscription(url: str, context=None):
     req = urllib.request.Request(url, headers={
         "User-Agent": SUB_USER_AGENT,
         "Accept": "*/*",
     })
-    handlers = [_SubRedirectHandler()]
-    if context is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=context))
+    handlers = [_SubRedirectHandler(), _IPv4HTTPHandler(),
+                _IPv4HTTPSHandler(context=context or
+                                  ssl.create_default_context())]
     opener = urllib.request.build_opener(*handlers)
     with opener.open(req, timeout=SUB_TIMEOUT) as resp:
         body = resp.read(SUB_MAX_BYTES + 1)
@@ -1273,8 +1341,12 @@ def main(argv=None):
             print("stored config is a direct key (no upstream fetch needed)")
         else:
             parsed = urllib.parse.urlparse(config)
-            print(f"upstream: scheme={parsed.scheme} "
-                  f"port={parsed.port or (443 if parsed.scheme == 'https' else 80)}")
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            print(f"upstream: scheme={parsed.scheme} port={port}")
+            for label, family in (("ipv4", socket.AF_INET),
+                                  ("ipv6", socket.AF_INET6)):
+                ok = _family_reachable(parsed.hostname, port, family)
+                print(f"{label}: {'reachable' if ok else 'unreachable'}")
             try:
                 body, headers = fetch_subscription(config)
             except SubscriptionError as e:

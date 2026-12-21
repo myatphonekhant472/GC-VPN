@@ -608,7 +608,17 @@ def subscription(token: str):
         body, headers = fetch_subscription(config)
     except SubscriptionError as e:
         print(f"subscription proxy error: {e}", file=sys.stderr, flush=True)
-        return 503, b'{"error": "upstream_unavailable"}', {}
+        # Acer network cannot reach the subscription port (refused even
+        # with DoH-resolved real IP, 2026-12-21), but the panel API is
+        # reachable: rebuild the config from panel inbound/client data.
+        try:
+            body, headers = _panel_subscription_fallback(row, config)
+        except Exception as fe:  # noqa: BLE001 - sanitized log only
+            print(f"subscription panel fallback failed: "
+                  f"{type(fe).__name__}", file=sys.stderr, flush=True)
+            return 503, b'{"error": "upstream_unavailable"}', {}
+        print("subscription proxy: served via panel API fallback",
+              file=sys.stderr, flush=True)
     return 200, body, {k: v for k, v in headers.items() if k in SUB_HEADERS}
 
 
@@ -801,8 +811,156 @@ class PanelClient:
                       f"/panel/api/inbounds/{inbound_id}/resetClientTraffic/{q}", {})
 
 
+    def list_inbounds(self):
+        obj = self._api("GET", "/panel/api/inbounds/list").get("obj") or []
+        return obj if isinstance(obj, list) else []
+
+
 def panel_client():
     return PanelClient() if panel_configured() else None
+
+
+def _json_obj(value):
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
+def _build_client_uri(inbound, client, server_host):
+    """vless:// (or trojan://) URI from 3x-ui inbound+client, or None.
+
+    Mirrors what the panel subscription endpoint emits for VLESS+TCP+
+    Reality (and TLS/ws/grpc variants): uuid, flow, network, security,
+    Reality public key/shortId/SNI/fingerprint/spiderX.
+    """
+    protocol = str(inbound.get("protocol") or "").lower()
+    if protocol not in ("vless", "trojan"):
+        return None
+    if inbound.get("enable") is False or client.get("enable") is False:
+        return None
+    port = inbound.get("port")
+    listen = str(inbound.get("listen") or "").strip()
+    host = listen if listen and listen not in ("0.0.0.0", "::", "*") \
+        else server_host
+    if not host or not port:
+        return None
+    stream = _json_obj(inbound.get("streamSettings"))
+    network = str(stream.get("network") or "tcp").lower()
+    security = str(stream.get("security") or "none").lower()
+    params = {"type": network, "security": security}
+    if protocol == "vless":
+        credential = client.get("id") or client.get("uuid")
+        params["encryption"] = "none"
+        if client.get("flow"):
+            params["flow"] = client["flow"]
+    else:
+        credential = client.get("password")
+    if not credential:
+        return None
+    if security == "reality":
+        reality = _json_obj(stream.get("realitySettings"))
+        rsettings = _json_obj(reality.get("settings"))
+        public_key = rsettings.get("publicKey") or reality.get("publicKey")
+        if not public_key:
+            return None  # cannot build a working Reality URI without pbk
+        params["pbk"] = public_key
+        short_ids = reality.get("shortIds") or []
+        if short_ids:
+            params["sid"] = short_ids[0]
+        server_names = reality.get("serverNames") or []
+        sni = rsettings.get("serverName") or (server_names[0]
+                                              if server_names else "")
+        if sni:
+            params["sni"] = sni
+        if rsettings.get("fingerprint"):
+            params["fp"] = rsettings["fingerprint"]
+        if rsettings.get("spiderX"):
+            params["spx"] = rsettings["spiderX"]
+    elif security == "tls":
+        tls = _json_obj(stream.get("tlsSettings"))
+        tsettings = _json_obj(tls.get("settings"))
+        sni = tls.get("serverName") or tsettings.get("serverName")
+        if sni:
+            params["sni"] = sni
+        if tsettings.get("fingerprint"):
+            params["fp"] = tsettings["fingerprint"]
+        alpn = tls.get("alpn") or []
+        if alpn:
+            params["alpn"] = ",".join(alpn)
+        if tls.get("allowInsecure") or tsettings.get("allowInsecure"):
+            params["allowInsecure"] = "1"
+    if network == "ws":
+        ws = _json_obj(stream.get("wsSettings"))
+        if ws.get("path"):
+            params["path"] = ws["path"]
+        ws_host = (_json_obj(ws.get("headers")).get("Host")
+                   or ws.get("host"))
+        if ws_host:
+            params["host"] = ws_host
+    elif network == "grpc":
+        grpc = _json_obj(stream.get("grpcSettings"))
+        if grpc.get("serviceName"):
+            params["serviceName"] = grpc["serviceName"]
+        params["mode"] = "multi" if grpc.get("multiMode") else "gun"
+    elif network == "tcp":
+        tcp = _json_obj(stream.get("tcpSettings"))
+        header = _json_obj(tcp.get("header"))
+        if header.get("type") and header["type"] != "none":
+            params["headerType"] = header["type"]
+    remark = str(inbound.get("remark") or "GC VPN")
+    query = urllib.parse.urlencode(params)
+    return (f"{protocol}://{urllib.parse.quote(str(credential), safe='')}"
+            f"@{host}:{port}?{query}"
+            f"#{urllib.parse.quote(remark, safe='')}")
+
+
+def _panel_subscription_fallback(row, subscription_url):
+    """Rebuild subscription body+headers from the 3x-ui panel API.
+
+    Used when the Acer cannot reach the subscription port at all.
+    Server host comes from the stored subscription URL host (same
+    server) unless GC_PANEL_SERVER_HOST overrides it. Raises
+    PanelError when unlinked/unconfigured/no usable inbound.
+    """
+    email = (row["panel_email"] or "").strip()
+    client_api = panel_client()
+    if not email or client_api is None:
+        raise PanelError("panel fallback unavailable (unlinked)")
+    server_host = (os.environ.get("GC_PANEL_SERVER_HOST", "").strip()
+                   or urllib.parse.urlparse(subscription_url).hostname or "")
+    uris, stats, client_rec = [], None, {}
+    for inbound in client_api.list_inbounds():
+        settings = _json_obj(inbound.get("settings"))
+        for client in settings.get("clients") or []:
+            if client.get("email") != email:
+                continue
+            client_rec = client
+            uri = _build_client_uri(inbound, client, server_host)
+            if uri:
+                uris.append(uri)
+            for stat in inbound.get("clientStats") or []:
+                if stat.get("email") == email:
+                    stats = stat
+    if not uris:
+        raise PanelError("panel fallback: no usable inbound for client")
+    up = int((stats or {}).get("up") or 0)
+    down = int((stats or {}).get("down") or 0)
+    total = int((stats or {}).get("total")
+                or client_rec.get("totalGB") or 0)
+    expiry_ms = int((stats or {}).get("expiryTime")
+                    or client_rec.get("expiryTime") or 0)
+    headers = {"subscription-userinfo":
+               f"upload={up}; download={down}; total={total}; "
+               f"expire={expiry_ms // 1000 if expiry_ms else int(row['expires_at'])}",
+               "profile-title": "GC VPN",
+               "profile-update-interval": "12"}
+    return ("\n".join(uris) + "\n").encode(), headers
 
 
 def _set_panel_email(row_id, email):
@@ -1462,7 +1620,7 @@ def main(argv=None):
     elif args.cmd == "sub-test":
         conn = connect()
         row = conn.execute(
-            "SELECT config, code_hash FROM codes WHERE customer=? AND revoked=0"
+            "SELECT * FROM codes WHERE customer=? AND revoked=0"
             " ORDER BY expires_at DESC LIMIT 1", (args.customer,)).fetchone()
         conn.close()
         if row is None:
@@ -1483,7 +1641,14 @@ def main(argv=None):
                 body, headers = fetch_subscription(config)
             except SubscriptionError as e:
                 print(f"fetch FAILED: {e}")
-                raise SystemExit(1)
+                try:
+                    body, headers = _panel_subscription_fallback(row, config)
+                except Exception as fe:  # noqa: BLE001
+                    print(f"panel fallback FAILED: {type(fe).__name__}: {fe}")
+                    raise SystemExit(1)
+                print(f"panel fallback OK: {len(body)} bytes, "
+                      f"userinfo={'subscription-userinfo' in headers}")
+                return
             print(f"fetch OK: {len(body)} bytes, "
                   f"userinfo={'subscription-userinfo' in headers}")
     elif args.cmd == "backup":

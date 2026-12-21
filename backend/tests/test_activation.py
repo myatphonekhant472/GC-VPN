@@ -570,6 +570,62 @@ class SubscriptionProxyTest(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertNotIn(b"panel.example", body)
 
+    def test_panel_fallback_builds_reality_uri(self):
+        import json as _json
+        inbound = {
+            "protocol": "vless", "port": 443, "listen": "", "enable": True,
+            "remark": "Singapore",
+            "settings": _json.dumps({"clients": [{
+                "id": "11111111-2222-4333-8444-555555555555",
+                "email": "fallbackuser", "flow": "xtls-rprx-vision",
+                "enable": True, "totalGB": 107374182400,
+                "expiryTime": 1893456000000}]}),
+            "streamSettings": _json.dumps({
+                "network": "tcp", "security": "reality",
+                "realitySettings": {
+                    "serverNames": ["www.example.com"],
+                    "shortIds": ["ab12"],
+                    "settings": {"publicKey": "PUBKEY",
+                                 "fingerprint": "chrome",
+                                 "spiderX": "/"}}}),
+            "clientStats": [{"email": "fallbackuser", "up": 10,
+                             "down": 20, "total": 107374182400,
+                             "expiryTime": 1893456000000}],
+        }
+
+        class FakePanel:
+            def list_inbounds(self):
+                return [inbound]
+
+        code = g.create_code("Fallback", "vless", self.SUB_URL, 30, 1,
+                             "Basic", panel_email="fallbackuser")
+        _, payload = g.activate(code, "win-1")
+        token = payload["subscription_path"].split("/")[-1]
+
+        def boom(url):
+            raise g.SubscriptionError(
+                "upstream fetch failed (connection refused)")
+        g.fetch_subscription = boom
+        old_panel_client = g.panel_client
+        g.panel_client = lambda: FakePanel()
+        try:
+            status, body, headers = g.subscription(token)
+        finally:
+            g.panel_client = old_panel_client
+        self.assertEqual(status, 200)
+        text = body.decode()
+        self.assertIn("vless://11111111-2222-4333-8444-555555555555"
+                      "@panel.example.invalid:443", text)
+        for part in ("security=reality", "pbk=PUBKEY", "sid=ab12",
+                     "sni=www.example.com", "fp=chrome",
+                     "flow=xtls-rprx-vision", "type=tcp"):
+            self.assertIn(part, text)
+        self.assertIn("upload=10", headers["subscription-userinfo"])
+        self.assertIn("total=107374182400",
+                      headers["subscription-userinfo"])
+        self.assertIn("expire=1893456000",
+                      headers["subscription-userinfo"])
+
     def test_private_subscription_host_refused(self):
         for url in ("https://127.0.0.1/sub/x", "http://192.168.1.1/sub/x",
                     "https://localhost/sub/x", "ftp://example.com/sub/x"):

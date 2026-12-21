@@ -143,6 +143,9 @@ def connect() -> sqlite3.Connection:
         conn.execute("ALTER TABLE codes ADD COLUMN panel_email TEXT NOT NULL DEFAULT ''")
     if "panel_sync" not in cols:
         conn.execute("ALTER TABLE codes ADD COLUMN panel_sync TEXT NOT NULL DEFAULT ''")
+    dcols={r[1] for r in conn.execute("PRAGMA table_info(devices)")}
+    if "sub_token_hash" not in dcols:
+        conn.execute("ALTER TABLE devices ADD COLUMN sub_token_hash TEXT NOT NULL DEFAULT ''")
     conn.commit()
     try:
         os.chmod(DB_PATH, 0o600)
@@ -167,8 +170,33 @@ def create_code(customer, protocol, config, days, device_limit, plan, panel_emai
     return code
 
 
+def _is_subscription_url(config: str) -> bool:
+    return config.strip().lower().startswith(("https://", "http://"))
+
+
+def _sub_token_hash(token: str) -> str:
+    return hmac.new(pepper(), ("sub:" + token).encode(), hashlib.sha256).hexdigest()
+
+
+def _public_base_url() -> str:
+    base = os.environ.get("GC_PUBLIC_BASE_URL", "https://activate.gcworld.me").strip().rstrip("/")
+    return base if base.startswith("https://") else "https://activate.gcworld.me"
+
+
 def activate(code: str, device_id: str):
-    """Return (status, payload_dict)."""
+    """Return (status, payload_dict).
+
+    When the stored config is a subscription URL, the app is NOT given that
+    URL: some ISPs block the panel/subscription domain, so activation spun
+    forever unless another VPN was on (seen 2026-12-21), while
+    activate.gcworld.me itself opened fine. Instead the app gets a
+    device-bound proxy URL on this backend (/v1/sub/<token>); importing and
+    later subscription updates only ever talk to activate.gcworld.me, and
+    this backend fetches the real subscription server-side. The token is
+    random, only its HMAC hash is stored, and revoke/expiry/reset-devices
+    all cut it off. Direct vless:// / ss:// configs need no fetch and are
+    returned as before.
+    """
     if not code or not device_id:
         return 400, {"error": "code and device_id required"}
     conn = connect()
@@ -183,6 +211,11 @@ def activate(code: str, device_id: str):
     if row["expires_at"] <= now:
         conn.close()
         return 403, {"error": "expired", "expires_at": row["expires_at"]}
+    try:
+        config = decrypt_config(row["config"], row["code_hash"]).strip()
+    except (UnicodeDecodeError, ValueError):
+        conn.close()
+        return 500, {"error": "config_unavailable"}
     dh = device_hash(device_id)
     known = conn.execute(
         "SELECT 1 FROM devices WHERE code_hash=? AND device_hash=?",
@@ -194,22 +227,125 @@ def activate(code: str, device_id: str):
         if count >= row["device_limit"]:
             conn.close()
             return 403, {"error": "device_limit", "device_limit": row["device_limit"]}
-        conn.execute("INSERT INTO devices VALUES(?,?,?,?)", (row["code_hash"], dh, now, now))
+        conn.execute("INSERT INTO devices(code_hash,device_hash,first_seen,last_seen)"
+                     " VALUES(?,?,?,?)", (row["code_hash"], dh, now, now))
     else:
         conn.execute("UPDATE devices SET last_seen=? WHERE code_hash=? AND device_hash=?",
                      (now, row["code_hash"], dh))
-    conn.commit()
-    conn.close()
-    try:
-        config = decrypt_config(row["config"], row["code_hash"])
-    except (UnicodeDecodeError, ValueError):
-        return 500, {"error": "config_unavailable"}
-    return 200, {
+    payload = {
         "config": config,
         "protocol": row["protocol"],
         "plan": row["plan"],
         "expires_at": row["expires_at"],
     }
+    if _is_subscription_url(config):
+        token = secrets.token_urlsafe(32)
+        conn.execute("UPDATE devices SET sub_token_hash=?"
+                     " WHERE code_hash=? AND device_hash=?",
+                     (_sub_token_hash(token), row["code_hash"], dh))
+        path = f"/v1/sub/{token}"
+        payload["subscription_path"] = path
+        # Full URL too, so older app builds (which only read "config")
+        # also import from activate.gcworld.me instead of the panel domain.
+        payload["config"] = _public_base_url() + path
+    conn.commit()
+    conn.close()
+    return 200, payload
+
+
+# --- Subscription proxy ----------------------------------------------------
+# Server-side fetch of the real subscription for /v1/sub/<token>. Only URLs
+# an admin stored are ever fetched. Literal private/loopback hosts are
+# refused; DNS names are allowed (the Acer resolves through PassWall
+# fake-IP, so resolved-address checks would break legitimate fetches).
+SUB_TIMEOUT = 15          # seconds per upstream fetch
+SUB_MAX_BYTES = 2_000_000
+SUB_HEADERS = (
+    "subscription-userinfo", "profile-title", "profile-update-interval",
+    "content-disposition", "support-url", "profile-web-page-url",
+    "ipinfo-url", "connection-test-url", "extra-security", "fragment",
+    "keep-top", "block-quic", "serverless",
+)
+# Same shape the app core sends, so panels return the same format/headers.
+SUB_USER_AGENT = "HiddifyNext/6.1.0 (linux) like ClashMeta v2ray sing-box"
+
+
+class SubscriptionError(Exception):
+    pass
+
+
+def _validate_subscription_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise SubscriptionError("bad subscription url")
+    host = parsed.hostname.lower()
+    if host in ("localhost",) or host.endswith((".local", ".internal", ".lan")):
+        raise SubscriptionError("local subscription host refused")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and not ip.is_global:
+        raise SubscriptionError("private subscription host refused")
+    return url.strip()
+
+
+class _SubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_subscription_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_subscription(url: str):
+    """Return (body_bytes, {lowercase_header: value}) from the panel."""
+    url = _validate_subscription_url(url)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": SUB_USER_AGENT,
+        "Accept": "*/*",
+    })
+    opener = urllib.request.build_opener(_SubRedirectHandler())
+    try:
+        with opener.open(req, timeout=SUB_TIMEOUT) as resp:
+            body = resp.read(SUB_MAX_BYTES + 1)
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+    except SubscriptionError:
+        raise
+    except Exception as e:  # HTTP/URL/TLS/timeout: one clear upstream error
+        raise SubscriptionError(f"upstream fetch failed ({type(e).__name__})") from e
+    if len(body) > SUB_MAX_BYTES:
+        raise SubscriptionError("subscription too large")
+    if not body.strip():
+        raise SubscriptionError("subscription empty")
+    return body, {k: headers[k] for k in SUB_HEADERS if k in headers}
+
+
+def subscription(token: str):
+    """Return (status, body_bytes, headers) for /v1/sub/<token>."""
+    if not token or len(token) > 128:
+        return 404, b'{"error": "not_found"}', {}
+    conn = connect()
+    row = conn.execute(
+        "SELECT c.* FROM devices d JOIN codes c ON c.code_hash=d.code_hash"
+        " WHERE d.sub_token_hash=?", (_sub_token_hash(token),)).fetchone()
+    conn.close()
+    if row is None:
+        return 404, b'{"error": "not_found"}', {}
+    if row["revoked"]:
+        return 403, b'{"error": "revoked"}', {}
+    if row["expires_at"] <= int(time.time()):
+        return 403, b'{"error": "expired"}', {}
+    try:
+        config = decrypt_config(row["config"], row["code_hash"]).strip()
+    except (UnicodeDecodeError, ValueError):
+        return 500, b'{"error": "config_unavailable"}', {}
+    if not _is_subscription_url(config):
+        return 200, (config + "\n").encode(), {}
+    try:
+        body, headers = fetch_subscription(config)
+    except SubscriptionError as e:
+        print(f"subscription proxy error: {e}", file=sys.stderr, flush=True)
+        return 503, b'{"error": "upstream_unavailable"}', {}
+    return 200, body, {k: v for k, v in headers.items() if k in SUB_HEADERS}
 
 
 
@@ -650,6 +786,7 @@ def _code_page(code, customer):
 
 # --- HTTP server -----------------------------------------------------------
 _hits = {}        # ip -> [timestamps] for /v1/activate
+_sub_hits = {}    # ip -> [timestamps] for /v1/sub/<token>
 _login_hits = {}  # ip -> [timestamps] for /admin/login
 RATE_LIMIT = 20      # attempts
 RATE_WINDOW = 600    # per 10 minutes
@@ -751,6 +888,21 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/healthz":
             self._json(200, {"ok": True})
+        elif path.startswith("/v1/sub/"):
+            if self._rate_limited(_sub_hits, self._client_ip(), 60, RATE_WINDOW):
+                return self._json(429, {"error": "rate_limited"})
+            token = urllib.parse.unquote(path[len("/v1/sub/"):])
+            status, body, headers = subscription(token)
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for name, value in headers.items():
+                # Header values come from the panel; strip CR/LF defensively.
+                self.send_header(name, value.replace("\r", " ").replace("\n", " "))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/admin":
             if not admin_token():
                 self._json(404, {"error": "not_found"})

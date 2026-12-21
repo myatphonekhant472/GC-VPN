@@ -13,7 +13,11 @@ class ActivationResult {
     required this.plan,
     required this.expiresAt,
   });
-  final String config; // vless:// or ss:// link, handed to the profile importer
+  final String
+  config; // vless:// / ss:// link, or the backend subscription-proxy URL
+  // (activate.gcworld.me/v1/sub/...) handed to the profile importer. The
+  // real panel subscription URL is never given to the app: some ISPs block
+  // that domain, so importing spun forever unless another VPN was on.
   final String protocol;
   final String plan;
   final DateTime expiresAt;
@@ -62,8 +66,18 @@ class ActivationClient {
       if (resp.statusCode != 200) {
         throw ActivationException(data['error'] as String? ?? 'network');
       }
+      // Prefer the proxy path on this same backend (import + updates only
+      // ever talk to activate.gcworld.me); fall back to the config the
+      // backend returned (direct key, or full proxy URL from a new backend
+      // to an old app). Only a well-formed /v1/sub/ path is trusted.
+      final subPath = data['subscription_path'] as String?;
+      final config =
+          (subPath != null &&
+              RegExp(r'^/v1/sub/[A-Za-z0-9_-]+$').hasMatch(subPath))
+          ? '$baseUrl$subPath'
+          : data['config'] as String;
       return ActivationResult(
-        config: data['config'] as String,
+        config: config,
         protocol: data['protocol'] as String,
         plan: data['plan'] as String,
         expiresAt: DateTime.fromMillisecondsSinceEpoch(

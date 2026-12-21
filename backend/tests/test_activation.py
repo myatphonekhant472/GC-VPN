@@ -492,3 +492,87 @@ class DeleteTest(AdminTest):
         self.assertEqual(status, 200)
         self.assertIn("Customer မတွေ့ပါ", page)
         self.assertEqual(self.fake.calls, [])
+
+
+class SubscriptionProxyTest(unittest.TestCase):
+    """Stored subscription URL must never reach the app: activation returns
+    a device-bound /v1/sub/<token> proxy on this backend instead, so import
+    and updates only talk to activate.gcworld.me (panel domain may be
+    ISP-blocked)."""
+
+    SUB_URL = "https://panel.example.invalid/sub/secret-token"
+
+    def setUp(self):
+        self.old_fetch = g.fetch_subscription
+        self.fetched = []
+        def fake_fetch(url):
+            self.fetched.append(url)
+            return (b"vless://dummy\n", {
+                "subscription-userinfo":
+                    "upload=1; download=2; total=100; expire=1893456000",
+                "profile-title": "GC VPN",
+                "x-secret-header": "must-not-forward",
+            })
+        g.fetch_subscription = fake_fetch
+
+    def tearDown(self):
+        g.fetch_subscription = self.old_fetch
+
+    def test_activate_returns_proxy_not_panel_url(self):
+        code = g.create_code("Proxy User", "vless", self.SUB_URL, 30, 1, "Basic")
+        status, payload = g.activate(code, "win-1")
+        self.assertEqual(status, 200)
+        self.assertNotIn("panel.example.invalid", payload["config"])
+        self.assertNotIn("secret-token", payload["config"])
+        self.assertTrue(payload["subscription_path"].startswith("/v1/sub/"))
+        self.assertTrue(payload["config"].endswith(payload["subscription_path"]))
+        token = payload["subscription_path"].split("/")[-1]
+        # Token itself is not stored, only its hash.
+        conn = g.connect()
+        stored = conn.execute("SELECT sub_token_hash FROM devices").fetchall()
+        conn.close()
+        self.assertNotIn(token, [r["sub_token_hash"] for r in stored])
+        # Proxy fetches upstream server-side and forwards metadata headers.
+        status, body, headers = g.subscription(token)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fetched, [self.SUB_URL])
+        self.assertIn(b"vless://dummy", body)
+        self.assertIn("total=100", headers["subscription-userinfo"])
+        self.assertEqual(headers["profile-title"], "GC VPN")
+        self.assertNotIn("x-secret-header", headers)
+
+    def test_proxy_cut_off_by_revoke_expiry_reset(self):
+        code = g.create_code("Cutoff", "vless", self.SUB_URL, 30, 2, "Basic")
+        _, payload = g.activate(code, "win-1")
+        token = payload["subscription_path"].split("/")[-1]
+        self.assertEqual(g.subscription(token)[0], 200)
+        self.assertEqual(g.subscription("wrong-token")[0], 404)
+        row = [r for r in g.list_customers() if r["customer"] == "Cutoff"][0]
+        g.reset_devices_by_id(row["id"])
+        self.assertEqual(g.subscription(token)[0], 404)
+        _, payload = g.activate(code, "win-1")
+        token = payload["subscription_path"].split("/")[-1]
+        g.revoke_by_id(row["id"])
+        self.assertEqual(g.subscription(token)[0], 403)
+
+    def test_direct_key_unchanged_and_upstream_failure(self):
+        code = g.create_code("Direct", "vless", DUMMY_VLESS, 30, 1, "Basic")
+        status, payload = g.activate(code, "phone-1")
+        self.assertEqual(payload["config"], DUMMY_VLESS)
+        self.assertNotIn("subscription_path", payload)
+        code2 = g.create_code("Down", "vless", self.SUB_URL, 30, 1, "Basic")
+        _, payload = g.activate(code2, "win-1")
+        token = payload["subscription_path"].split("/")[-1]
+        def boom(url):
+            raise g.SubscriptionError("upstream fetch failed (TimeoutError)")
+        g.fetch_subscription = boom
+        status, body, _ = g.subscription(token)
+        self.assertEqual(status, 503)
+        self.assertNotIn(b"panel.example", body)
+
+    def test_private_subscription_host_refused(self):
+        for url in ("https://127.0.0.1/sub/x", "http://192.168.1.1/sub/x",
+                    "https://localhost/sub/x", "ftp://example.com/sub/x"):
+            with self.assertRaises(g.SubscriptionError):
+                g._validate_subscription_url(url)
+        self.assertEqual(g._validate_subscription_url(self.SUB_URL), self.SUB_URL)

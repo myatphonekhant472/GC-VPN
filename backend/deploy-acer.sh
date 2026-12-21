@@ -23,7 +23,8 @@ download() {
     destination="$2"
     temporary="$destination.tmp.$$"
     # wget first: curl on the Acer hits TLS EOF through PassWall fake-IP.
-    if command -v wget >/dev/null 2>&1 && wget -q --no-cache \
+    # BusyBox wget has no --no-cache option; the header alone is supported.
+    if command -v wget >/dev/null 2>&1 && wget -q \
             --header='Cache-Control: no-cache' \
             -O "$temporary" "$url?cb=$CACHE_BUST"; then
         :

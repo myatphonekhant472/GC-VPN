@@ -12,6 +12,7 @@ Usage:
   gc-admin revoke "Customer Name"
   gc-admin reset-devices "Customer Name"
   gc-admin backup
+  gc-admin sub-test "Customer Name"  # upstream fetch check, no URL shown
   gc-admin panel-setup   # enter 3x-ui panel URL/token on the Acer only
 EOF
 }
@@ -48,6 +49,11 @@ case "$command_name" in
         [ "$#" -eq 3 ] || { usage >&2; exit 2; }
         docker exec "$CONTAINER" python3 /app/gc_activation.py extend \
             --customer "$2" --days "$3"
+        ;;
+    sub-test)
+        [ "$#" -eq 2 ] || { usage >&2; exit 2; }
+        docker exec "$CONTAINER" python3 /app/gc_activation.py sub-test \
+            --customer "$2"
         ;;
     revoke|reset-devices)
         [ "$#" -eq 2 ] || { usage >&2; exit 2; }

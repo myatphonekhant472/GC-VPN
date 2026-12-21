@@ -23,7 +23,9 @@ import ipaddress
 import json
 import os
 import secrets
+import socket
 import sqlite3
+import ssl
 import sys
 import time
 import urllib.parse
@@ -296,28 +298,91 @@ class _SubRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch_subscription(url: str):
-    """Return (body_bytes, {lowercase_header: value}) from the panel."""
-    url = _validate_subscription_url(url)
+def _fetch_error_reason(e: Exception) -> str:
+    """Sanitized upstream failure class for logs/diagnostics.
+
+    Never includes the URL, host, path or token: only the failure kind
+    (dns/tls/timeout/refused/http code) so docker logs are actionable
+    without leaking the subscription link.
+    """
+    if isinstance(e, urllib.error.HTTPError):
+        return f"http {e.code}"
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "tls certificate verify failed"
+    if isinstance(reason, ssl.SSLError):
+        return f"tls error ({type(reason).__name__})"
+    if isinstance(reason, socket.gaierror):
+        return f"dns failed (errno {reason.errno})"
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "timeout"
+    if isinstance(reason, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(reason, ConnectionResetError):
+        return "connection reset"
+    if isinstance(reason, OSError) and reason.errno:
+        return f"network error (errno {reason.errno})"
+    return type(reason).__name__
+
+
+def _open_subscription(url: str, context=None):
     req = urllib.request.Request(url, headers={
         "User-Agent": SUB_USER_AGENT,
         "Accept": "*/*",
     })
-    opener = urllib.request.build_opener(_SubRedirectHandler())
-    try:
-        with opener.open(req, timeout=SUB_TIMEOUT) as resp:
-            body = resp.read(SUB_MAX_BYTES + 1)
-            headers = {k.lower(): v for k, v in resp.headers.items()}
-    except SubscriptionError:
-        raise
-    except Exception as e:  # HTTP/URL/TLS/timeout: one clear upstream error
-        raise SubscriptionError(f"upstream fetch failed ({type(e).__name__})") from e
+    handlers = [_SubRedirectHandler()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
+    with opener.open(req, timeout=SUB_TIMEOUT) as resp:
+        body = resp.read(SUB_MAX_BYTES + 1)
+        headers = {k.lower(): v for k, v in resp.headers.items()}
+    return body, headers
+
+
+def fetch_subscription(url: str):
+    """Return (body_bytes, {lowercase_header: value}) from the panel.
+
+    Retries once on transient network errors. 3x-ui subscription ports
+    often serve a self-signed certificate (the app core accepts it, a
+    strict Python fetch does not), so a certificate-verify failure is
+    retried without verification and logged; every other TLS error is
+    still fatal. The stored URL is admin-supplied, never user input.
+    """
+    url = _validate_subscription_url(url)
+    last = None
+    for attempt in (1, 2):
+        try:
+            body, headers = _open_subscription(url)
+            break
+        except SubscriptionError:
+            raise
+        except Exception as e:
+            reason = _fetch_error_reason(e)
+            if reason == "tls certificate verify failed":
+                print("subscription proxy: upstream cert not verifiable, "
+                      "retrying without TLS verification",
+                      file=sys.stderr, flush=True)
+                try:
+                    body, headers = _open_subscription(
+                        url, context=ssl._create_unverified_context())
+                    break
+                except SubscriptionError:
+                    raise
+                except Exception as e2:
+                    raise SubscriptionError(
+                        f"upstream fetch failed ({_fetch_error_reason(e2)})"
+                    ) from e2
+            last = e
+            if attempt == 1 and reason in ("timeout", "connection reset"):
+                continue
+            raise SubscriptionError(
+                f"upstream fetch failed ({reason})") from e
     if len(body) > SUB_MAX_BYTES:
         raise SubscriptionError("subscription too large")
     if not body.strip():
         raise SubscriptionError("subscription empty")
     return body, {k: headers[k] for k in SUB_HEADERS if k in headers}
-
 
 def subscription(token: str):
     """Return (status, body_bytes, headers) for /v1/sub/<token>."""
@@ -1137,6 +1202,11 @@ def main(argv=None):
     p = sub.add_parser("reset-devices", help="forget bound devices for a customer")
     p.add_argument("--customer", required=True)
 
+    p = sub.add_parser("sub-test",
+                       help="test upstream subscription fetch for a customer "
+                            "(prints scheme/port/result only, never the URL)")
+    p.add_argument("--customer", required=True)
+
     p = sub.add_parser("backup", help="write a consistent SQLite backup")
     p.add_argument("--output", required=True)
 
@@ -1190,6 +1260,28 @@ def main(argv=None):
             (args.customer,)).rowcount
         conn.commit(); conn.close()
         print(f"reset {n} device(s) for {args.customer}")
+    elif args.cmd == "sub-test":
+        conn = connect()
+        row = conn.execute(
+            "SELECT config, code_hash FROM codes WHERE customer=? AND revoked=0"
+            " ORDER BY expires_at DESC LIMIT 1", (args.customer,)).fetchone()
+        conn.close()
+        if row is None:
+            raise SystemExit(f"no active code for {args.customer}")
+        config = decrypt_config(row["config"], row["code_hash"]).strip()
+        if not _is_subscription_url(config):
+            print("stored config is a direct key (no upstream fetch needed)")
+        else:
+            parsed = urllib.parse.urlparse(config)
+            print(f"upstream: scheme={parsed.scheme} "
+                  f"port={parsed.port or (443 if parsed.scheme == 'https' else 80)}")
+            try:
+                body, headers = fetch_subscription(config)
+            except SubscriptionError as e:
+                print(f"fetch FAILED: {e}")
+                raise SystemExit(1)
+            print(f"fetch OK: {len(body)} bytes, "
+                  f"userinfo={'subscription-userinfo' in headers}")
     elif args.cmd == "backup":
         conn = connect()
         destination = sqlite3.connect(args.output)

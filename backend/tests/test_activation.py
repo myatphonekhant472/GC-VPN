@@ -576,3 +576,40 @@ class SubscriptionProxyTest(unittest.TestCase):
             with self.assertRaises(g.SubscriptionError):
                 g._validate_subscription_url(url)
         self.assertEqual(g._validate_subscription_url(self.SUB_URL), self.SUB_URL)
+
+
+class FetchSubscriptionErrorTest(unittest.TestCase):
+    """Upstream failures must be diagnosable from logs without leaking
+    the subscription URL, and self-signed sub ports must still work."""
+
+    def test_reason_classification_no_url(self):
+        import socket, ssl, urllib.error
+        cases = [
+            (urllib.error.URLError(socket.gaierror(-2, "nope")), "dns failed"),
+            (urllib.error.URLError(ssl.SSLCertVerificationError("bad")),
+             "tls certificate verify failed"),
+            (urllib.error.URLError(TimeoutError()), "timeout"),
+            (urllib.error.URLError(ConnectionRefusedError(111, "no")),
+             "connection refused"),
+        ]
+        for err, expect in cases:
+            self.assertIn(expect, g._fetch_error_reason(err))
+
+    def test_tls_verify_fallback_and_transient_retry(self):
+        import ssl, urllib.error
+        calls = []
+        def flaky(url, context=None):
+            calls.append(context is not None)
+            if context is None and len(calls) == 1:
+                raise urllib.error.URLError(
+                    ssl.SSLCertVerificationError("self signed"))
+            return b"vless://dummy\n", {"subscription-userinfo": "total=1"}
+        old = g._open_subscription
+        g._open_subscription = flaky
+        try:
+            body, headers = g.fetch_subscription(
+                "https://panel.example.invalid/sub/secret")
+        finally:
+            g._open_subscription = old
+        self.assertIn(b"vless://dummy", body)
+        self.assertEqual(calls, [False, True])  # verified first, then fallback

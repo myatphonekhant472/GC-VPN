@@ -635,18 +635,21 @@ class SubscriptionProxyTest(unittest.TestCase):
                 "upstream fetch failed (connection refused)")
         g.fetch_subscription = boom
         old_panel_client = g.panel_client
+        old_doh = g._doh_resolve_ipv4
         g.panel_client = lambda: FakePanel()
+        g._doh_resolve_ipv4 = lambda host: (["203.0.113.7"], "doh-test")
         try:
             status, body, headers = g.subscription(token)
         finally:
             g.panel_client = old_panel_client
+            g._doh_resolve_ipv4 = old_doh
         self.assertEqual(status, 200)
         # Subscription body must be base64 like 3x-ui emits, or the
         # Hiddify core imports zero proxies.
         import base64 as _b64
         text = _b64.b64decode(body).decode()
         self.assertIn("vless://11111111-2222-4333-8444-555555555555"
-                      "@panel.example.invalid:443", text)
+                      "@203.0.113.7:443", text)
         for part in ("security=reality", "pbk=PUBKEY", "sid=ab12",
                      "sni=www.example.com", "fp=chrome",
                      "flow=xtls-rprx-vision", "type=tcp"):
@@ -830,3 +833,41 @@ class FetchSubscriptionErrorTest(unittest.TestCase):
         self.assertNotIn("SECRETKEY", joined)
         self.assertNotIn("11111111", joined)
         self.assertNotIn("panel.example", joined)
+
+
+    def test_spx_non_path_and_host_ip_and_diagnostic_checks(self):
+        import json as _json, base64 as _b64
+        inbound = {
+            "protocol": "vless", "port": 443, "listen": "",
+            "enable": True, "remark": "Singapore",
+            "streamSettings": _json.dumps({
+                "network": "tcp", "security": "reality",
+                "realitySettings": {
+                    "serverNames": ["www.example.com"],
+                    "shortIds": ["ab12"],
+                    "settings": {"publicKey": "PUBKEY",
+                                 "spiderX": "not-a-path-value"}}}),
+        }
+        client = {"id": "11111111-2222-4333-8444-555555555555",
+                  "email": "u", "flow": "xtls-rprx-vision", "enable": True}
+        uri = g._build_client_uri(inbound, client, "203.0.113.7")
+        self.assertIn("spx=%2F", uri)
+        self.assertNotIn("not-a-path", uri)
+        old_doh = g._doh_resolve_ipv4
+        g._doh_resolve_ipv4 = lambda host: (["203.0.113.7"], "doh-test")
+        try:
+            self.assertEqual(g._server_host_for_client("panel.example.invalid"),
+                             "203.0.113.7")
+            self.assertEqual(g._server_host_for_client("198.51.100.2"),
+                             "198.51.100.2")
+        finally:
+            g._doh_resolve_ipv4 = old_doh
+        lines = g._subscription_body_diagnostic(
+            _b64.b64encode((uri + "\n").encode()),
+            panel_host="panel.example.invalid",
+            sub_host="panel.example.invalid")
+        joined = "\n".join(lines)
+        self.assertIn("spx_slash=yes", joined)
+        self.assertIn("sni_eq_host=no", joined)
+        self.assertIn("host_eq_panel=no", joined)
+        self.assertIn("host_eq_sub=no", joined)

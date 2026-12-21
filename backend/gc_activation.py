@@ -917,7 +917,10 @@ def _build_client_uri(inbound, client, server_host):
         # sing-box Reality needs a uTLS fingerprint; 3x-ui emits
         # fp=chrome/spx=%2F by default even when settings leave them blank.
         params["fp"] = rsettings.get("fingerprint") or "chrome"
-        params["spx"] = rsettings.get("spiderX") or "/"
+        # spiderX must be a path; a non-path value (wrong field copied
+        # into settings) makes Reality handshake fail for every proxy.
+        spx = str(rsettings.get("spiderX") or "/")
+        params["spx"] = spx if spx.startswith("/") else "/"
     elif security == "tls":
         tls = _json_obj(stream.get("tlsSettings"))
         tsettings = _json_obj(tls.get("settings"))
@@ -956,7 +959,7 @@ def _build_client_uri(inbound, client, server_host):
             f"#{urllib.parse.quote(remark, safe='')}")
 
 
-def _subscription_body_diagnostic(body):
+def _subscription_body_diagnostic(body, panel_host="", sub_host=""):
     """Sanitized shape of a subscription body for gc-admin sub-test.
 
     Param NAMES, lengths and host type only -- never values, uuid or
@@ -982,13 +985,39 @@ def _subscription_body_diagnostic(body):
                          "ip-private")
         except ValueError:
             host_type = "hostname"
+        pdict = dict(params)
         lines.append(
             f"uri: scheme={parsed.scheme} host_type={host_type} "
             f"port={parsed.port} len={len(uri)} "
             f"params={','.join(k for k, _ in params)} "
             + " ".join(f"{k}_len={len(v)}" for k, v in params
                        if k in ("pbk", "sid", "sni", "flow", "spx")))
+        lines.append(
+            f"check: spx_slash={'yes' if pdict.get('spx', '').startswith('/') else 'no'} "
+            f"sni_eq_host={'yes' if pdict.get('sni') and pdict['sni'] == parsed.hostname else 'no'} "
+            f"host_eq_panel={'yes' if panel_host and parsed.hostname == panel_host else 'no'} "
+            f"host_eq_sub={'yes' if sub_host and parsed.hostname == sub_host else 'no'}")
     return lines
+
+
+def _server_host_for_client(host):
+    """Client-facing VLESS host: resolve hostname to IPv4 via DoH.
+
+    The subscription/panel hostname is exactly what customer ISPs
+    block (that is why activation needed another VPN), so putting it
+    in the URI makes the phone fail DNS/connect = "No available
+    server" even though the outbound parses. Reality SNI stays in
+    the sni param, so an IP host is fine. Falls back to hostname.
+    """
+    if not host:
+        return host
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    ips, _source = _doh_resolve_ipv4(host)
+    return ips[0] if ips else host
 
 
 def _panel_subscription_fallback(row, subscription_url):
@@ -1003,8 +1032,9 @@ def _panel_subscription_fallback(row, subscription_url):
     client_api = panel_client()
     if not email or client_api is None:
         raise PanelError("panel fallback unavailable (unlinked)")
-    server_host = (os.environ.get("GC_PANEL_SERVER_HOST", "").strip()
-                   or urllib.parse.urlparse(subscription_url).hostname or "")
+    server_host = _server_host_for_client(
+        os.environ.get("GC_PANEL_SERVER_HOST", "").strip()
+        or urllib.parse.urlparse(subscription_url).hostname or "")
     uris, stats, client_rec = [], None, {}
     for inbound in client_api.list_inbounds():
         settings = _json_obj(inbound.get("settings"))
@@ -1012,6 +1042,9 @@ def _panel_subscription_fallback(row, subscription_url):
             if client.get("email") != email:
                 continue
             client_rec = client
+            print("panel fallback check: "
+                  f"inbound_enable={inbound.get('enable') is not False} "
+                  f"client_enable={client.get('enable') is not False}")
             uri = _build_client_uri(inbound, client, server_host)
             if uri:
                 uris.append(uri)
@@ -1723,12 +1756,18 @@ def main(argv=None):
                     raise SystemExit(1)
                 print(f"panel fallback OK: {len(body)} bytes, "
                       f"userinfo={'subscription-userinfo' in headers}")
-                for line in _subscription_body_diagnostic(body):
+                for line in _subscription_body_diagnostic(
+                        body,
+                        urllib.parse.urlparse(os.environ.get('GC_PANEL_URL','')).hostname or '',
+                        parsed.hostname or ''):
                     print(line)
                 return
             print(f"fetch OK: {len(body)} bytes, "
                   f"userinfo={'subscription-userinfo' in headers}")
-            for line in _subscription_body_diagnostic(body):
+            for line in _subscription_body_diagnostic(
+                        body,
+                        urllib.parse.urlparse(os.environ.get('GC_PANEL_URL','')).hostname or '',
+                        parsed.hostname or ''):
                 print(line)
     elif args.cmd == "backup":
         conn = connect()

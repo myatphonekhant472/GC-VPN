@@ -1,10 +1,11 @@
 name: Build GC VPN Windows
 
-# Builds the GC VPN Windows portable ZIP in CI:
+# Builds the GC VPN Windows portable ZIP + Inno Setup installer in CI:
 #   1. checks out this repo (patch + backend + assets)
 #   2. checks out pinned upstream hiddify/hiddify-app into fork/
 #   3. applies scripts/apply_gc_vpn_patch.py (rebrand + activation)
-#   4. flutter build windows --release, zips the Release folder
+#   4. flutter build windows --release, zips the Release folder and
+#      compiles windows-installer/gc-vpn.iss into a Setup .exe
 #
 # Unsigned build: Windows SmartScreen shows "unknown publisher" on first
 # run (More info -> Run anyway). No code-signing certificate yet.
@@ -96,10 +97,31 @@ jobs:
           Compress-Archive -Path "$src/*" -DestinationPath "dist/GC-VPN-Windows-$version.zip" -Force
           Get-ChildItem dist
 
-      - name: Upload Windows ZIP artifact
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          $version = ($env:GC_VERSION -split '\+')[0]
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          }
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not found" }
+          Write-Host "Using $iscc"
+          & $iscc "/DAppVersion=$version" "windows-installer\gc-vpn.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem dist
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: gc-vpn-windows-${{ env.GC_VERSION }}
-          path: dist/GC-VPN-Windows-*.zip
+          path: |
+            dist/GC-VPN-Windows-*.zip
+            dist/GC-VPN-Windows-Setup-*.exe
           if-no-files-found: error
           retention-days: 30

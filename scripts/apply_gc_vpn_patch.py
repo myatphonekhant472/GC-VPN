@@ -1277,6 +1277,30 @@ def main() -> None:
     for tray in tray_dir.glob("tray_icon*.png"):
         shutil.copyfile(icon, tray)
 
+    # 4k. Remove upstream desktop sidebar traffic widget (2026-12-21).
+    # SideBarStatsOverview ("Show more/less", Live/Total traffic) sits in
+    # the NavigationRail trailing slot on desktop breakpoints only and
+    # duplicates the GC Home Download/Upload cards. Android (mobile
+    # breakpoint, bottom nav) never shows it, so Home loses nothing.
+    adaptive = fork / "lib/core/router/adaptive_layout/my_adaptive_layout.dart"
+    replace(
+        adaptive,
+        """                          trailing: Breakpoint(context).isDesktop()
+                              ? const Expanded(
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    child: SizedBox(width: 220, child: SideBarStatsOverview()),
+                                  ),
+                                )
+                              : null,""",
+        "                          // GC VPN: no upstream traffic widget in rail",
+    )
+    replace(
+        adaptive,
+        "import 'package:hiddify/features/stats/widget/side_bar_stats_overview.dart';\n",
+        "",
+    )
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,7 @@
-// GC VPN UI strings — English + Myanmar (Myat, 2026-12-20).
+// GC Bridge UI strings — English + Myanmar (Myat, 2026-12-20).
 // GC-owned surfaces only; upstream pages use the upstream `my` locale
 // (partial — untranslated keys fall back to English via slang).
-// Brand/technical terms (GC VPN, Singapore, Pi-hole, Telegram, GB, ms)
+// Brand/technical terms (GC Bridge, Singapore, Pi-hole, Telegram, GB, ms)
 // stay in English in both languages.
 import 'package:material_ui/material_ui.dart';
 
@@ -30,7 +30,7 @@ class GcStrings {
 
   // Plan card
   String planName(String? plan) => plan == null || plan.isEmpty
-      ? _t('GC VPN Plan', 'GC VPN အစီအစဉ်')
+      ? _t('GC Bridge Plan', 'GC Bridge အစီအစဉ်')
       : _t('$plan Plan', '$plan အစီအစဉ်');
   String get active => _t('Active', 'အသုံးပြုနိုင်');
   String get expired => _t('Expired', 'သက်တမ်းကုန်');
@@ -71,9 +71,9 @@ class GcStrings {
   String get checkUpdate => _t('Check for updates', 'Update စစ်ရန်');
   String get updateTitle => _t('Update available', 'Update အသစ် ရှိပါတယ်');
   String updateBody(String version) => _t(
-        'GC VPN v$version is available. Tap Update to download it. '
+        'GC Bridge v$version is available. Tap Update to download it. '
             'Your activation code and settings stay as they are.',
-        'GC VPN v$version ထွက်ပါပြီ။ Download လုပ်ရန် Update ကို နှိပ်ပါ။ '
+        'GC Bridge v$version ထွက်ပါပြီ။ Download လုပ်ရန် Update ကို နှိပ်ပါ။ '
             'Activation code နဲ့ settings များ မပျက်ပါ။',
       );
   String get updateNow => _t('Update', 'Update လုပ်မည်');

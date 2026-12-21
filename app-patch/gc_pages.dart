@@ -1,4 +1,4 @@
-// GC VPN redesigned Home page (approved mockup 2026-12-20;
+// GC Bridge redesigned Home page (approved mockup 2026-12-20;
 // Usage tab removed 2026-12-21 — Home already shows plan/GB/expiry).
 // English + Myanmar UI (GcStrings). Brand gradient blue -> purple, rounded cards, small
 // central 112dp connect circle (upstream ConnectionButton, resized by patch;
@@ -407,7 +407,7 @@ class _GcHomePageState extends ConsumerState<GcHomePage> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('GC VPN',
+                    Text('GC Bridge',
                         style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
                     Text('Singapore • Pi-hole',
                         style: theme.textTheme.bodySmall

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transform a pristine hiddify/hiddify-app checkout into GC VPN.
+"""Transform a pristine hiddify/hiddify-app checkout into GC Bridge.
 
 Usage:
     python3 scripts/apply_gc_vpn_patch.py <fork-dir> [--version 0.1.0+1]
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # gc-vpn-app/
-APP_NAME = "GC VPN"
+APP_NAME = "GC Bridge"
 APPLICATION_ID = "me.gcworld.gcvpn"
 
 
@@ -40,13 +40,13 @@ def replace(path: Path, old: str, new: str, *, required: bool = True, count: int
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("fork", help="path to the hiddify-app checkout to transform")
-    ap.add_argument("--version", default="0.1.0+1", help="GC VPN version (default 0.1.0+1)")
+    ap.add_argument("--version", default="0.1.0+1", help="GC Bridge version (default 0.1.0+1)")
     args = ap.parse_args()
     fork = Path(args.fork).resolve()
     if not (fork / "pubspec.yaml").is_file():
         fail(f"{fork} does not look like a hiddify-app checkout (no pubspec.yaml)")
 
-    # 1. Android label: Hiddify -> GC VPN (application + activities + receiver)
+    # 1. Android label: Hiddify -> GC Bridge (application + activities + receiver)
     manifest = fork / "android/app/src/main/AndroidManifest.xml"
     replace(manifest, 'android:label="Hiddify"', f'android:label="{APP_NAME}"')
 
@@ -64,7 +64,7 @@ def main() -> None:
         fail("version line not found in pubspec.yaml")
     text = text.replace(
         "description: Cross Platform Multi Protocol Proxy Frontend.",
-        "description: GC VPN by GC IT Solutions (based on Hiddify, GPL-3.0).",
+        "description: GC Bridge by GC IT Solutions (based on Hiddify, GPL-3.0).",
     )
     pubspec.write_text(text, encoding="utf-8")
 
@@ -173,7 +173,7 @@ def main() -> None:
 
     # 4c. App identity and update source. Without this, Constants.appName is
     # still Hiddify and the updater checks/downloads Hiddify releases, which
-    # would replace GC VPN with the upstream app.
+    # would replace GC Bridge with the upstream app.
     constants = fork / "lib/core/model/constants.dart"
     for old, new in (
         ('static const appName = "Hiddify";',
@@ -714,8 +714,8 @@ def main() -> None:
     routing.write_text(text, encoding="utf-8")
 
     # 4g. Design B (light clean) + dark variant. Brand blue in both modes;
-    # the system dynamic color scheme is ignored so GC VPN always looks like
-    # GC VPN. Light: soft blue-white scaffold, white rounded cards. Dark:
+    # the system dynamic color scheme is ignored so GC Bridge always looks like
+    # GC Bridge. Light: soft blue-white scaffold, white rounded cards. Dark:
     # deep navy scaffold/cards (true-black mode still honoured). The existing
     # Settings > General theme-mode choice (system/light/dark/black) drives it.
     app_theme = fork / "lib/core/theme/app_theme.dart"
@@ -744,7 +744,7 @@ def main() -> None:
       extensions: const <ThemeExtension<dynamic>>{ConnectionButtonTheme.light},
     );
   }""",
-        """  // GC VPN brand blue (Design B). The passed system dynamic scheme is
+        """  // GC Bridge brand blue (Design B). The passed system dynamic scheme is
   // deliberately unused: brand colors in light and dark alike.
   static const _brandBlue = Color(0xFF0B7FFF);
 
@@ -1146,7 +1146,7 @@ def main() -> None:
     # Undo the earlier English-force variant if present.
     text = text.replace(
         """  AppLocale build() {
-    // GC VPN is English-only (2026-12-20); ignore device/persisted locale.
+    // GC Bridge is English-only (2026-12-20); ignore device/persisted locale.
     return AppLocale.en;
   }""",
         """  AppLocale build() {
@@ -1166,7 +1166,7 @@ def main() -> None:
     )
     text = text.replace(
         """  Future<void> changeLocale(AppLocale value) async {
-    // GC VPN is English-only; never switch away from English.
+    // GC Bridge is English-only; never switch away from English.
     state = AppLocale.en;
     await ref.read(sharedPreferencesProvider).requireValue.setString("locale", AppLocale.en.name);
   }""",
@@ -1176,7 +1176,7 @@ def main() -> None:
   }""",
         1,
     )
-    if "GC VPN offers English and Myanmar only" not in text:
+    if "GC Bridge offers English and Myanmar only" not in text:
         old_build = """  AppLocale build() {
     final persisted = ref.watch(sharedPreferencesProvider).requireValue.getString("locale");
     if (persisted == null) return AppLocaleUtils.findDeviceLocale();
@@ -1195,7 +1195,7 @@ def main() -> None:
             # variant without the zh comment (restored above)
             old_build = old_build.replace("    // keep backward compatibility with chinese after changing zh to zh_CN\n", "")
         new_build = """  AppLocale build() {
-    // GC VPN offers English and Myanmar only (2026-12-20). Default:
+    // GC Bridge offers English and Myanmar only (2026-12-20). Default:
     // Myanmar phone -> Myanmar, otherwise English.
     final persisted = ref.watch(sharedPreferencesProvider).requireValue.getString("locale");
     if (persisted == "my") return AppLocale.my;
@@ -1212,7 +1212,7 @@ def main() -> None:
     await ref.read(sharedPreferencesProvider).requireValue.setString("locale", value.name);
   }"""
         new_change = """  Future<void> changeLocale(AppLocale value) async {
-    // GC VPN offers English and Myanmar only.
+    // GC Bridge offers English and Myanmar only.
     final locale = value == AppLocale.my ? AppLocale.my : AppLocale.en;
     state = locale;
     await ref.read(sharedPreferencesProvider).requireValue.setString("locale", locale.name);
@@ -1243,41 +1243,41 @@ def main() -> None:
     # auto-start already exist upstream
     # (tray_manager / launch_at_startup) and use Constants.appName.
     win_cmake = fork / "windows/CMakeLists.txt"
-    replace(win_cmake, 'set(BINARY_NAME "Hiddify")', 'set(BINARY_NAME "GCVPN")')
-    replace(win_cmake, "project(hiddify LANGUAGES CXX)", "project(gcvpn LANGUAGES CXX)")
+    replace(win_cmake, 'set(BINARY_NAME "Hiddify")', 'set(BINARY_NAME "GCBridge")')
+    replace(win_cmake, "project(hiddify LANGUAGES CXX)", "project(gcbridge LANGUAGES CXX)")
     win_main = fork / "windows/runner/main.cpp"
-    replace(win_main, 'L"HiddifyMutex"', 'L"GCVPNMutex"')
-    replace(win_main, 'FindWindowA(NULL, "Hiddify")', 'FindWindowA(NULL, "GC VPN")')
-    replace(win_main, 'SendAppLinkToInstance(L"Hiddify")', 'SendAppLinkToInstance(L"GC VPN")')
+    replace(win_main, 'L"HiddifyMutex"', 'L"GCBridgeMutex"')
+    replace(win_main, 'FindWindowA(NULL, "Hiddify")', 'FindWindowA(NULL, "GC Bridge")')
+    replace(win_main, 'SendAppLinkToInstance(L"Hiddify")', 'SendAppLinkToInstance(L"GC Bridge")')
     replace(win_main, 'window.Create(L"Hiddify", origin, size)',
-            'window.Create(L"GC VPN", origin, size)')
+            'window.Create(L"GC Bridge", origin, size)')
     replace(win_main, "Win32Window::Size size(1280, 720);",
             "Win32Window::Size size(1100, 760);")
     win_rc = fork / "windows/runner/Runner.rc"
     replace(win_rc, 'VALUE "CompanyName", "Hiddify"',
             'VALUE "CompanyName", "GC IT Solutions"')
     replace(win_rc, 'VALUE "FileDescription", "Hiddify"',
-            'VALUE "FileDescription", "GC VPN"')
+            'VALUE "FileDescription", "GC Bridge"')
     replace(win_rc, 'VALUE "LegalCopyright", "Copyright (C) 2023 Hiddify.com. All rights reserved."',
             'VALUE "LegalCopyright", "Copyright (C) GC IT Solutions. Based on Hiddify (GPL-3.0)."')
     replace(win_rc, 'VALUE "OriginalFilename", "Hiddify.exe"',
-            'VALUE "OriginalFilename", "GCVPN.exe"')
+            'VALUE "OriginalFilename", "GCBridge.exe"')
     # Portable launcher (future zip layout): point at the renamed exe.
     launcher = fork / "windows/launcher/main.cpp"
     if launcher.is_file():
-        replace(launcher, 'L"\\\\Hiddify.exe"', 'L"\\\\GCVPN.exe"', required=False)
-        replace(launcher, 'L"Hiddify could not be started:', 'L"GC VPN could not be started:',
+        replace(launcher, 'L"\\\\Hiddify.exe"', 'L"\\\\GCBridge.exe"', required=False)
+        replace(launcher, 'L"Hiddify could not be started:', 'L"GC Bridge could not be started:',
                 required=False)
         replace(launcher, 'MessageBoxW(nullptr, message.c_str(), L"Hiddify"',
-                'MessageBoxW(nullptr, message.c_str(), L"GC VPN"', required=False)
+                'MessageBoxW(nullptr, message.c_str(), L"GC Bridge"', required=False)
     # Installer metadata (fastforge exe target, if used later).
     exe_cfg = fork / "windows/packaging/exe/make_config.yaml"
     if exe_cfg.is_file():
         replace(exe_cfg, "publisher_name: Hiddify", "publisher_name: GC IT Solutions",
                 required=False)
-        replace(exe_cfg, "display_name: Hiddify", "display_name: GC VPN", required=False)
+        replace(exe_cfg, "display_name: Hiddify", "display_name: GC Bridge", required=False)
         replace(exe_cfg, 'install_dir_name: "{autopf64}\\\\Hiddify"',
-                'install_dir_name: "{autopf64}\\\\GC VPN"', required=False)
+                'install_dir_name: "{autopf64}\\\\GC Bridge"', required=False)
     # Icons: GC logo for the exe and every tray state (one mark for all
     # states in v1; connected/disconnected still differ by tooltip/menu).
     ico = ROOT / "assets/gc-vpn-icon.ico"
@@ -1309,7 +1309,7 @@ def main() -> None:
                                   ),
                                 )
                               : null,""",
-        "                          // GC VPN: no upstream traffic widget in rail",
+        "                          // GC Bridge: no upstream traffic widget in rail",
     )
     replace(
         adaptive,
@@ -1318,7 +1318,7 @@ def main() -> None:
     )
 
     # 4l. Rename the Windows proxy engine HiddifyCoreEngine.exe ->
-    # GCVPNCore.exe (2026-12-21, Myat: background Hiddify name visible).
+    # GCBridgeCore.exe (renamed from GCVPNCore.exe in 1.0.5).
     # Safe: only the app launches it, by the path in core_process.dart;
     # hiddify-core.dll contains no reference to the engine name (checked
     # in the v6.1.0 binary). NOT renamed: HiddifyAdmin.exe and
@@ -1329,18 +1329,18 @@ def main() -> None:
     # (HiddifyAdminBG) is hardcoded inside hiddify-core.dll and cannot
     # change without rebuilding the core. Task Manager's Processes tab
     # shows each helper's PE FileDescription, so the Windows workflow
-    # rewrites those strings + icon to GC VPN with rcedit after build.
+    # rewrites those strings + icon to GC Bridge with rcedit after build.
     replace(
         win_cmake,
         """install(FILES "../hiddify-core/bin/HiddifyCoreEngine.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
 COMPONENT Runtime OPTIONAL)""",
         """install(FILES "../hiddify-core/bin/HiddifyCoreEngine.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
-COMPONENT Runtime OPTIONAL RENAME GCVPNCore.exe)""",
+COMPONENT Runtime OPTIONAL RENAME GCBridgeCore.exe)""",
     )
     replace(
         fork / "lib/hiddifycore/core_interface/core_process.dart",
         "path = p.join(directory, 'HiddifyCoreEngine.exe');",
-        "path = p.join(directory, 'GCVPNCore.exe');",
+        "path = p.join(directory, 'GCBridgeCore.exe');",
     )
 
     # 5. Activation feature source
@@ -1369,19 +1369,19 @@ COMPONENT Runtime OPTIONAL RENAME GCVPNCore.exe)""",
     )
 
     # 7. GPL attribution: keep upstream LICENSE.md untouched, add a NOTICE.
-    notice = fork / "NOTICE-GC-VPN.md"
+    notice = fork / "NOTICE-GC-BRIDGE.md"
     notice.write_text(
-        "# GC VPN\n\n"
-        "GC VPN is a modified version of Hiddify "
+        "# GC Bridge\n\n"
+        "GC Bridge (formerly GC VPN) is a modified version of Hiddify "
         "(https://github.com/hiddify/hiddify-app), licensed under GPL-3.0; "
-        "see LICENSE.md. Modifications by GC IT Solutions: GC VPN branding, "
+        "see LICENSE.md. Modifications by GC IT Solutions: GC Bridge branding, "
         "applicationId me.gcworld.gcvpn, and an activation-code first-launch "
         "screen. Not endorsed by the Hiddify project. Corresponding source: "
         "the gc-vpn-app repository (patch + pinned upstream commit).\n",
         encoding="utf-8",
     )
 
-    print(f"GC VPN patch applied to {fork} (version {args.version})")
+    print(f"GC Bridge patch applied to {fork} (version {args.version})")
 
 
 if __name__ == "__main__":

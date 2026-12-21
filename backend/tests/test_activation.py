@@ -574,7 +574,7 @@ class SubscriptionProxyTest(unittest.TestCase):
             return (b"vless://dummy\n", {
                 "subscription-userinfo":
                     "upload=1; download=2; total=100; expire=1893456000",
-                "profile-title": "GC VPN",
+                "profile-title": "GC Bridge",
                 "x-secret-header": "must-not-forward",
             })
         g.fetch_subscription = fake_fetch
@@ -602,7 +602,7 @@ class SubscriptionProxyTest(unittest.TestCase):
         self.assertEqual(self.fetched, [self.SUB_URL])
         self.assertIn(b"vless://dummy", body)
         self.assertIn("total=100", headers["subscription-userinfo"])
-        self.assertEqual(headers["profile-title"], "GC VPN")
+        self.assertEqual(headers["profile-title"], "GC Bridge")
         self.assertNotIn("x-secret-header", headers)
 
     def test_proxy_cut_off_by_revoke_expiry_reset(self):
@@ -1003,6 +1003,18 @@ class LatestVersionTest(unittest.TestCase):
         self.assertEqual(data["windows_url"], "https://example.invalid/setup.exe")
         g.latest_version(fetch=fetch, now=1000.0 + 60)
         self.assertEqual(len(calls), 1)  # cached within the hour
+
+    def test_gc_bridge_setup_name_accepted(self):
+        rel = {"tag_name": "v1.0.5", "assets": [
+            {"name": "app-arm64-v8a-release.apk",
+             "browser_download_url": "https://example.invalid/app.apk"},
+            {"name": "GC-Bridge-Windows-Setup-1.0.5.exe",
+             "browser_download_url": "https://example.invalid/bridge.exe"},
+        ]}
+        data = g.latest_version(fetch=lambda: rel, now=4000.0)
+        self.assertEqual(data["latest"], "1.0.5")
+        self.assertEqual(data["windows_url"],
+                         "https://example.invalid/bridge.exe")
 
     def test_fetch_failure_silent_then_stale_cache(self):
         def boom():

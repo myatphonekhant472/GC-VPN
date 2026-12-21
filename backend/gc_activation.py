@@ -1,4 +1,4 @@
-"""GC VPN activation backend (prototype, Python stdlib only).
+"""GC Bridge activation backend (prototype, Python stdlib only).
 
 Security model
 --------------
@@ -628,7 +628,7 @@ def _panel_userinfo_headers(row):
         return {"subscription-userinfo":
                 f"upload={up}; download={down}; total={total}; "
                 f"expire={expiry_ms // 1000 if expiry_ms else int(row['expires_at'])}",
-                "profile-title": "GC VPN",
+                "profile-title": "GC Bridge",
                 "profile-update-interval": "12"}
     except Exception as e:  # noqa: BLE001 - sanitized log only
         print(f"subscription userinfo failed: {type(e).__name__}",
@@ -1036,7 +1036,7 @@ def _build_client_uri(inbound, client, server_host):
             if force == "none":
                 for k in ("alpn", "sni", "fp"):
                     params.pop(k, None)
-    remark = str(inbound.get("remark") or "GC VPN")
+    remark = str(inbound.get("remark") or "GC Bridge")
     query = urllib.parse.urlencode(params)
     return (f"{protocol}://{urllib.parse.quote(str(credential), safe='')}"
             f"@{host}:{port}?{query}"
@@ -1162,7 +1162,7 @@ def _panel_subscription_fallback(row, subscription_url):
     headers = {"subscription-userinfo":
                f"upload={up}; download={down}; total={total}; "
                f"expire={expiry_ms // 1000 if expiry_ms else int(row['expires_at'])}",
-               "profile-title": "GC VPN",
+               "profile-title": "GC Bridge",
                "profile-update-interval": "12"}
     # 3x-ui subscription bodies are base64-encoded URI lists; Hiddify's
     # core base64-decodes the body, so plain text imported the metadata
@@ -1317,8 +1317,8 @@ def _admin_page(title, body):
 
 def _login_page(error=""):
     err = f"<p class=err>{html.escape(error)}</p>" if error else ""
-    return _admin_page("GC VPN Admin", f"""
-<h1>GC VPN Admin</h1>{err}
+    return _admin_page("GC Bridge Admin", f"""
+<h1>GC Bridge Admin</h1>{err}
 <form class=card method=post action=/admin/login>
 <label>Admin token</label>
 <input type=password name=token autocomplete=current-password required autofocus>
@@ -1380,8 +1380,8 @@ def _dashboard_page(session, notice="", error=False):
         note += "<p class=ok>3x-ui sync: ချိတ်ထားပါတယ် — Extend/Revoke က panel ပါ လိုက်ပြောင်းပါမယ်။</p>"
     else:
         note += "<p class=err>3x-ui sync: မချိတ်ရသေးပါ — Acer မှာ gc-admin panel-setup run ပါ။</p>"
-    return _admin_page("GC VPN Admin", f"""
-<h1>GC VPN Admin</h1>{note}
+    return _admin_page("GC Bridge Admin", f"""
+<h1>GC Bridge Admin</h1>{note}
 <h2>Code အသစ် ထုတ်မယ်</h2>
 <form class=card method=post action=/admin/create>
 <input type=hidden name=csrf value={csrf}>
@@ -1454,7 +1454,9 @@ def latest_version(fetch=_fetch_latest_release, now=None):
             url = asset.get("browser_download_url")
             if name == "app-arm64-v8a-release.apk":
                 android_url = url
-            elif name.startswith("GC-VPN-Windows-Setup-") and name.endswith(".exe"):
+            elif name.startswith(("GC-Bridge-Windows-Setup-",
+                                      "GC-VPN-Windows-Setup-")) \
+                        and name.endswith(".exe"):
                 windows_url = url
         data = {"latest": tag, "android_url": android_url,
                 "windows_url": windows_url}
@@ -1796,7 +1798,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="GC VPN activation backend")
+    ap = argparse.ArgumentParser(description="GC Bridge activation backend")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("create", help="create an activation code for a customer")
@@ -1942,7 +1944,7 @@ def main(argv=None):
     elif args.cmd == "serve":
         pepper()  # fail fast if missing
         connect().close()
-        print(f"GC VPN activation API on http://{args.host}:{args.port} (HTTPS proxy required in production)")
+        print(f"GC Bridge activation API on http://{args.host}:{args.port} (HTTPS proxy required in production)")
         ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 

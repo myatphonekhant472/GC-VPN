@@ -1,4 +1,4 @@
-// GC VPN app update check (approved 2026-12-21).
+// GC Bridge app update check (approved 2026-12-21).
 // Asks the activation backend (activate.gcworld.me/v1/version) for the
 // latest release instead of the GitHub API directly: the backend domain is
 // reachable without another VPN and is not rate-limited per shared CGNAT

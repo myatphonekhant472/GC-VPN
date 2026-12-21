@@ -1,9 +1,9 @@
-// GC VPN first-launch screen — original code for the GC VPN fork.
+// GC Bridge first-launch screen — original code for the GC Bridge fork.
 // Drop into the fork at: lib/features/activation/activation_page.dart
 //
 // Customers enter a GC activation code only (decision 2026-12-20): direct
 // subscription-link / key paste was removed so device limits cannot be
-// bypassed and other services' keys cannot be used in GC VPN. The fetched
+// bypassed and other services' keys cannot be used in GC Bridge. The fetched
 // config is handed to Hiddify's existing profile importer.
 import 'dart:async';
 
@@ -127,7 +127,7 @@ class _ActivationPageState extends State<ActivationPage> {
               ),
               const SizedBox(height: 20),
               Text(
-                'GC VPN',
+                'GC Bridge',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineMedium?.copyWith(
                   fontWeight: FontWeight.bold,

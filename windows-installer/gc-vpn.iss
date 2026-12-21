@@ -1,4 +1,4 @@
-; GC VPN Windows installer (Inno Setup 6).
+; GC Bridge Windows installer (Inno Setup 6).
 ; Built in CI by .github/workflows/gc-vpn-windows.yml:
 ;   ISCC.exe /DAppVersion=1.0.3 windows-installer\gc-vpn.iss
 ; SourceDir defaults to the Flutter Windows Release folder; override with
@@ -12,9 +12,9 @@
   #define SourceDir "..\fork\build\windows\x64\runner\Release"
 #endif
 
-#define AppName "GC VPN"
+#define AppName "GC Bridge"
 #define AppPublisher "GC IT Solutions"
-#define AppExeName "GCVPN.exe"
+#define AppExeName "GCBridge.exe"
 
 [Setup]
 ; Keep this AppId stable across versions so upgrades replace the old install.
@@ -28,7 +28,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=GC-VPN-Windows-Setup-{#AppVersion}
+OutputBaseFilename=GC-Bridge-Windows-Setup-{#AppVersion}
 SetupIconFile=..\assets\gc-vpn-icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2/ultra64
@@ -50,13 +50,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
-; Upgrades from builds before the engine rename: remove the old-named
-; proxy engine so only GCVPNCore.exe remains.
+; Upgrades from GC VPN (<=1.0.4): remove the old-named exe + engine so
+; only GCBridge.exe / GCBridgeCore.exe remain. Same AppId = in-place
+; upgrade, existing folder and settings are kept.
 Type: files; Name: "{app}\HiddifyCoreEngine.exe"
+Type: files; Name: "{app}\GCVPN.exe"
+Type: files; Name: "{app}\GCVPNCore.exe"
 
 [Files]
-; Whole Release folder: GCVPN.exe, flutter DLLs, data\, and the core
-; helpers (GCVPNCore.exe, plus HiddifyAdmin.exe / HiddifyCore.exe whose
+; Whole Release folder: GCBridge.exe, flutter DLLs, data\, and the core
+; helpers (GCBridgeCore.exe, plus HiddifyAdmin.exe / HiddifyCore.exe whose
 ; filenames the core DLL looks up by exact name) the TUN mode needs.
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

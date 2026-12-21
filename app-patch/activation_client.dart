@@ -1,4 +1,4 @@
-// GC VPN activation client — original code for the GC VPN fork.
+// GC Bridge activation client — original code for the GC Bridge fork.
 // Drop into the fork at: lib/features/activation/activation_client.dart
 // No customer key is embedded in the app; the config is fetched per code.
 import 'dart:async';

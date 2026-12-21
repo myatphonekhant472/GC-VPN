@@ -1,4 +1,4 @@
-// GC VPN activation gate — original code for the GC VPN fork.
+// GC Bridge activation gate — original code for the GC Bridge fork.
 // Drop into the fork at: lib/features/activation/activation_gate.dart
 // Shown on first launch (replaces the upstream intro route). The customer
 // enters an activation code only (decision 2026-12-20; no direct link/key

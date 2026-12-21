@@ -870,8 +870,18 @@ def _build_client_uri(inbound, client, server_host):
         return None
     port = inbound.get("port")
     listen = str(inbound.get("listen") or "").strip()
-    host = listen if listen and listen not in ("0.0.0.0", "::", "*") \
-        else server_host
+    # A listen address is where the inbound binds, not where clients
+    # connect: 127.0.0.1/private/fake-IP listen values would send the
+    # phone to itself or nowhere ("No available server" = every proxy
+    # test failed, 2026-12-21). Only a public IP listen is a client host.
+    host = server_host
+    if listen and listen not in ("0.0.0.0", "::", "*"):
+        try:
+            ip = ipaddress.ip_address(listen)
+            if ip.is_global:
+                host = listen
+        except ValueError:
+            pass  # a hostname listen is not a client host either
     if not host or not port:
         return None
     stream = _json_obj(inbound.get("streamSettings"))
@@ -904,10 +914,10 @@ def _build_client_uri(inbound, client, server_host):
                                               if server_names else "")
         if sni:
             params["sni"] = sni
-        if rsettings.get("fingerprint"):
-            params["fp"] = rsettings["fingerprint"]
-        if rsettings.get("spiderX"):
-            params["spx"] = rsettings["spiderX"]
+        # sing-box Reality needs a uTLS fingerprint; 3x-ui emits
+        # fp=chrome/spx=%2F by default even when settings leave them blank.
+        params["fp"] = rsettings.get("fingerprint") or "chrome"
+        params["spx"] = rsettings.get("spiderX") or "/"
     elif security == "tls":
         tls = _json_obj(stream.get("tlsSettings"))
         tsettings = _json_obj(tls.get("settings"))
@@ -944,6 +954,41 @@ def _build_client_uri(inbound, client, server_host):
     return (f"{protocol}://{urllib.parse.quote(str(credential), safe='')}"
             f"@{host}:{port}?{query}"
             f"#{urllib.parse.quote(remark, safe='')}")
+
+
+def _subscription_body_diagnostic(body):
+    """Sanitized shape of a subscription body for gc-admin sub-test.
+
+    Param NAMES, lengths and host type only -- never values, uuid or
+    hostname -- so the output is safe to screenshot.
+    """
+    lines = []
+    try:
+        text = base64.b64decode(body, validate=True).decode()
+        lines.append("body: base64 decodable=yes")
+    except Exception:  # noqa: BLE001 - diagnostic only
+        text = body.decode("utf-8", "replace")
+        lines.append("body: base64 decodable=no (plain text)")
+    uris = [ln.strip() for ln in text.splitlines()
+            if "://" in ln.strip()]
+    lines.append(f"outbounds parseable: {len(uris)}")
+    for uri in uris:
+        parsed = urllib.parse.urlparse(uri)
+        params = urllib.parse.parse_qsl(parsed.query)
+        try:
+            ip = ipaddress.ip_address(parsed.hostname or "")
+            host_type = ("ip-global" if ip.is_global else
+                         "ip-loopback" if ip.is_loopback else
+                         "ip-private")
+        except ValueError:
+            host_type = "hostname"
+        lines.append(
+            f"uri: scheme={parsed.scheme} host_type={host_type} "
+            f"port={parsed.port} len={len(uri)} "
+            f"params={','.join(k for k, _ in params)} "
+            + " ".join(f"{k}_len={len(v)}" for k, v in params
+                       if k in ("pbk", "sid", "sni", "flow", "spx")))
+    return lines
 
 
 def _panel_subscription_fallback(row, subscription_url):
@@ -1678,9 +1723,13 @@ def main(argv=None):
                     raise SystemExit(1)
                 print(f"panel fallback OK: {len(body)} bytes, "
                       f"userinfo={'subscription-userinfo' in headers}")
+                for line in _subscription_body_diagnostic(body):
+                    print(line)
                 return
             print(f"fetch OK: {len(body)} bytes, "
                   f"userinfo={'subscription-userinfo' in headers}")
+            for line in _subscription_body_diagnostic(body):
+                print(line)
     elif args.cmd == "backup":
         conn = connect()
         destination = sqlite3.connect(args.output)

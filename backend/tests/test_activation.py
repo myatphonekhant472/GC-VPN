@@ -794,3 +794,39 @@ class FetchSubscriptionErrorTest(unittest.TestCase):
             g._doh_cache.clear()
         self.assertEqual(ips, ["45.33.32.156"])
         self.assertEqual(source, "doh-cloudflare")
+
+    def test_build_uri_ignores_loopback_listen_and_defaults_fp_spx(self):
+        import json as _json
+        inbound = {
+            "protocol": "vless", "port": 443, "listen": "127.0.0.1",
+            "enable": True, "remark": "Singapore",
+            "streamSettings": _json.dumps({
+                "network": "tcp", "security": "reality",
+                "realitySettings": {
+                    "serverNames": ["www.example.com"],
+                    "shortIds": ["ab12"],
+                    "settings": {"publicKey": "PUBKEY"}}}),
+        }
+        client = {"id": "11111111-2222-4333-8444-555555555555",
+                  "email": "u", "flow": "xtls-rprx-vision", "enable": True}
+        uri = g._build_client_uri(inbound, client, "panel.example.invalid")
+        self.assertIn("@panel.example.invalid:443", uri)
+        self.assertNotIn("127.0.0.1", uri)
+        self.assertIn("fp=chrome", uri)
+        self.assertIn("spx=%2F", uri)
+
+    def test_subscription_diagnostic_hides_values(self):
+        import base64 as _b64
+        uri = ("vless://11111111-2222-4333-8444-555555555555"
+               "@panel.example.invalid:443?type=tcp&security=reality"
+               "&pbk=SECRETKEY&sid=ab12#GC")
+        lines = g._subscription_body_diagnostic(
+            _b64.b64encode((uri + "\n").encode()))
+        joined = "\n".join(lines)
+        self.assertIn("base64 decodable=yes", joined)
+        self.assertIn("outbounds parseable: 1", joined)
+        self.assertIn("host_type=hostname", joined)
+        self.assertIn("pbk_len=9", joined)
+        self.assertNotIn("SECRETKEY", joined)
+        self.assertNotIn("11111111", joined)
+        self.assertNotIn("panel.example", joined)

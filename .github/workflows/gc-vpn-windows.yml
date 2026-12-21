@@ -1,0 +1,105 @@
+name: Build GC VPN Windows
+
+# Builds the GC VPN Windows portable ZIP in CI:
+#   1. checks out this repo (patch + backend + assets)
+#   2. checks out pinned upstream hiddify/hiddify-app into fork/
+#   3. applies scripts/apply_gc_vpn_patch.py (rebrand + activation)
+#   4. flutter build windows --release, zips the Release folder
+#
+# Unsigned build: Windows SmartScreen shows "unknown publisher" on first
+# run (More info -> Run anyway). No code-signing certificate yet.
+# TUN mode asks for admin (UAC) via the bundled HiddifyAdmin.exe helper.
+
+on:
+  workflow_dispatch:
+    inputs:
+      activate_url:
+        description: "Activation backend URL baked into the app"
+        required: true
+        default: "https://activate.gcworld.me"
+      version:
+        description: "GC VPN version (name+code, e.g. 1.0.3+4)"
+        required: true
+        default: "1.0.3+4"
+
+env:
+  UPSTREAM_REPO: hiddify/hiddify-app
+  # Pinned upstream commit verified 2026-12-20 (v6.1.0+60100, GPL-3.0).
+  UPSTREAM_REF: 397221b5ced7571f168b0337a879d485fcc1009b
+  FLUTTER_VERSION: 3.50.3
+  ACTIVATE_URL: ${{ inputs.activate_url || 'https://activate.gcworld.me' }}
+  GC_VERSION: ${{ inputs.version || '1.0.3+4' }}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out GC VPN repo
+        uses: actions/checkout@v4
+
+      - name: Check out pinned upstream Hiddify
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: fork
+          submodules: false
+
+      - name: Fetch Hiddify core over HTTPS
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git -C fork submodule update --init --recursive
+
+      - name: Apply GC VPN patch
+        shell: bash
+        run: python scripts/apply_gc_vpn_patch.py fork --version "$GC_VERSION"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Prepare (pub get, codegen, Windows core libs)
+        shell: bash
+        working-directory: fork
+        run: |
+          flutter pub get
+          dart run slang
+          dart run build_runner build
+          CORE_VERSION=$(sed -n 's/^core.version=//p' dependencies.properties | tr -d '\r')
+          echo "core version: $CORE_VERSION"
+          mkdir -p hiddify-core/bin
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://github.com/hiddify/hiddify-core/releases/download/v$CORE_VERSION/hiddify-core-windows-amd64.tar.gz" \
+            | tar xz -C hiddify-core/bin/
+          ls hiddify-core/bin/
+
+      - name: Build Windows release
+        shell: bash
+        working-directory: fork
+        run: |
+          flutter build windows --release \
+            --target lib/main_prod.dart \
+            --dart-define=GC_ACTIVATE_URL="$ACTIVATE_URL"
+          ls build/windows/x64/runner/Release/
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $version = ($env:GC_VERSION -split '\+')[0]
+          $src = "fork/build/windows/x64/runner/Release"
+          if (-not (Test-Path "$src/GCVPN.exe")) { throw "GCVPN.exe missing in $src" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "$src/*" -DestinationPath "dist/GC-VPN-Windows-$version.zip" -Force
+          Get-ChildItem dist
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gc-vpn-windows-${{ env.GC_VERSION }}
+          path: dist/GC-VPN-Windows-*.zip
+          if-no-files-found: error
+          retention-days: 30

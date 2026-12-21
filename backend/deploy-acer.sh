@@ -14,20 +14,38 @@ command -v docker >/dev/null 2>&1 || {
     exit 1
 }
 
+# Unique per run: $$ alone repeats on the Acer (small PIDs), so a previous
+# run's ?cb=<pid> URL could be served stale from the raw CDN cache.
+CACHE_BUST="$(date +%s)-$$"
+
 download() {
     url="$1"
     destination="$2"
     temporary="$destination.tmp.$$"
     # wget first: curl on the Acer hits TLS EOF through PassWall fake-IP.
-    if command -v wget >/dev/null 2>&1 && wget -qO "$temporary" "$url?cb=$$"; then
+    if command -v wget >/dev/null 2>&1 && wget -q --no-cache \
+            --header='Cache-Control: no-cache' \
+            -O "$temporary" "$url?cb=$CACHE_BUST"; then
         :
     elif command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 "$url?cb=$$" -o "$temporary"
+        curl -fsSL --retry 3 -H 'Cache-Control: no-cache' \
+            "$url?cb=$CACHE_BUST" -o "$temporary"
     else
         echo 'curl or wget is required.' >&2
         exit 1
     fi
     mv "$temporary" "$destination"
+}
+
+require_marker() {
+    file="$1"
+    marker="$2"
+    if ! grep -q "$marker" "$file"; then
+        echo "STALE DOWNLOAD: $file is missing marker '$marker'." >&2
+        echo 'GitHub raw served an old cached copy; not building.' >&2
+        echo 'Wait a minute and re-run the deploy command.' >&2
+        exit 1
+    fi
 }
 
 mkdir -p "$APP_DIR" "$DATA_DIR" "$BACKUP_DIR"
@@ -38,6 +56,10 @@ chmod 700 "$DATA_DIR" "$BACKUP_DIR"
 download "$RAW_BASE/gc_activation.py" "$APP_DIR/gc_activation.py"
 download "$RAW_BASE/Dockerfile" "$APP_DIR/Dockerfile"
 download "$RAW_BASE/gc-admin.sh" "$BASE_DIR/gc-admin.sh"
+# Fail loudly instead of silently rebuilding the old image from stale files.
+require_marker "$APP_DIR/gc_activation.py" '_connect_ipv4'
+require_marker "$BASE_DIR/gc-admin.sh" 'sub-test'
+echo "Downloaded backend files verified (cache-bust $CACHE_BUST)."
 chmod 644 "$APP_DIR/gc_activation.py" "$APP_DIR/Dockerfile"
 chmod 700 "$BASE_DIR/gc-admin.sh"
 

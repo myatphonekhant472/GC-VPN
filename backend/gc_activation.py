@@ -887,11 +887,16 @@ def _build_client_uri(inbound, client, server_host):
     stream = _json_obj(inbound.get("streamSettings"))
     network = str(stream.get("network") or "tcp").lower()
     security = str(stream.get("security") or "none").lower()
-    params = {"type": network, "security": security}
+    params = {"type": "tcp" if network == "raw" else network,
+              "security": security}
     if protocol == "vless":
         credential = client.get("id") or client.get("uuid")
-        params["encryption"] = "none"
-        if client.get("flow"):
+        # 3x-ui emits settings.encryption verbatim; newer panels use
+        # mlkem768... VLESS encryption, where "none" fails handshake.
+        inbound_settings = _json_obj(inbound.get("settings"))
+        params["encryption"] = str(
+            inbound_settings.get("encryption") or "none")
+        if client.get("flow") and network in ("tcp", "raw"):
             params["flow"] = client["flow"]
     else:
         credential = client.get("password")
@@ -910,13 +915,15 @@ def _build_client_uri(inbound, client, server_host):
         if short_ids:
             params["sid"] = short_ids[0]
         server_names = [s for s in (reality.get("serverNames") or []) if s]
-        sni = rsettings.get("serverName") or (server_names[0]
-                                              if server_names else "")
+        sni = (server_names[0] if server_names
+               else rsettings.get("serverName") or "")
         if sni:
             params["sni"] = sni
         # sing-box Reality needs a uTLS fingerprint; 3x-ui emits
         # fp=chrome/spx=%2F by default even when settings leave them blank.
         params["fp"] = rsettings.get("fingerprint") or "chrome"
+        if rsettings.get("mldsa65Verify"):
+            params["pqv"] = rsettings["mldsa65Verify"]
         # spiderX must be a path; a non-path value (wrong field copied
         # into settings) makes Reality handshake fail for every proxy.
         spx = str(rsettings.get("spiderX") or "/")
@@ -947,11 +954,32 @@ def _build_client_uri(inbound, client, server_host):
         if grpc.get("serviceName"):
             params["serviceName"] = grpc["serviceName"]
         params["mode"] = "multi" if grpc.get("multiMode") else "gun"
-    elif network == "tcp":
-        tcp = _json_obj(stream.get("tcpSettings"))
+    elif network in ("tcp", "raw"):
+        tcp = _json_obj(stream.get("tcpSettings")
+                        or stream.get("rawSettings"))
         header = _json_obj(tcp.get("header"))
-        if header.get("type") and header["type"] != "none":
-            params["headerType"] = header["type"]
+        if header.get("type") == "http":
+            params["headerType"] = "http"
+            request = _json_obj(header.get("request"))
+            paths = request.get("path") or []
+            if paths:
+                params["path"] = paths[0]
+            headers = _json_obj(request.get("headers"))
+            for k, v in headers.items():
+                if k.lower() == "host" and v:
+                    params["host"] = v[0] if isinstance(v, list) else v
+    external = stream.get("externalProxy") or []
+    if external and isinstance(external[0], dict) and external[0].get("dest"):
+        ep = external[0]
+        host = str(ep["dest"])
+        if ep.get("port"):
+            port = ep["port"]
+        force = str(ep.get("forceTls") or "same").lower()
+        if force != "same":
+            params["security"] = force
+            if force == "none":
+                for k in ("alpn", "sni", "fp"):
+                    params.pop(k, None)
     remark = str(inbound.get("remark") or "GC VPN")
     query = urllib.parse.urlencode(params)
     return (f"{protocol}://{urllib.parse.quote(str(credential), safe='')}"
@@ -992,6 +1020,22 @@ def _subscription_body_diagnostic(body, panel_host="", sub_host=""):
             f"params={','.join(k for k, _ in params)} "
             + " ".join(f"{k}_len={len(v)}" for k, v in params
                        if k in ("pbk", "sid", "sni", "flow", "spx")))
+        enc = pdict.get("encryption", "")
+        enc_class = ("none" if enc == "none" else
+                     "mlkem" if enc.startswith("mlkem") else
+                     f"other_len{len(enc)}" if enc else "missing")
+        pbk = pdict.get("pbk", "")
+        pbk_charset = ("b64url" if pbk and all(
+            c.isalnum() or c in "-_" for c in pbk) else
+            "hex" if pbk and all(c in "0123456789abcdefABCDEF"
+                                 for c in pbk) else "other")
+        lines.append(
+            f"enums: type={pdict.get('type')} "
+            f"security={pdict.get('security')} "
+            f"encryption={enc_class} fp={pdict.get('fp')} "
+            f"headerType={pdict.get('headerType')} "
+            f"pbk_charset={pbk_charset} "
+            f"spx_first={'slash' if pdict.get('spx','').startswith('/') else 'other'}")
         lines.append(
             f"check: spx_slash={'yes' if pdict.get('spx', '').startswith('/') else 'no'} "
             f"sni_eq_host={'yes' if pdict.get('sni') and pdict['sni'] == parsed.hostname else 'no'} "

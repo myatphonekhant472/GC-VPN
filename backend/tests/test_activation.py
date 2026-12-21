@@ -169,6 +169,42 @@ class AdminTest(unittest.TestCase):
             g.LOGIN_RATE_LIMIT = old
 
 
+
+    def test_build_uri_mirrors_3xui_external_proxy_and_encryption(self):
+        import json as _json, base64 as _b64
+        inbound = {
+            "protocol": "vless", "port": 443, "listen": "",
+            "enable": True, "remark": "Singapore",
+            "settings": _json.dumps({"encryption": "mlkem768x25519plus.native.0rtt.KEY",
+                                     "clients": []}),
+            "streamSettings": _json.dumps({
+                "network": "raw", "security": "reality",
+                "externalProxy": [{"forceTls": "same",
+                                   "dest": "cdn.example.invalid",
+                                   "port": 8443, "remark": ""}],
+                "realitySettings": {
+                    "serverNames": ["www.example.com"],
+                    "shortIds": ["ab12"],
+                    "settings": {"publicKey": "PUBKEY-_abc",
+                                 "serverName": "wrong.example.com",
+                                 "mldsa65Verify": "PQV"}}}),
+        }
+        client = {"id": "11111111-2222-4333-8444-555555555555",
+                  "email": "u", "flow": "xtls-rprx-vision", "enable": True}
+        uri = g._build_client_uri(inbound, client, "203.0.113.7")
+        self.assertIn("@cdn.example.invalid:8443", uri)
+        self.assertIn("type=tcp", uri)
+        self.assertIn("encryption=mlkem768x25519plus", uri)
+        self.assertIn("sni=www.example.com", uri)
+        self.assertIn("pqv=PQV", uri)
+        lines = g._subscription_body_diagnostic(
+            _b64.b64encode((uri + "\n").encode()))
+        joined = "\n".join(lines)
+        self.assertIn("enums: type=tcp security=reality", joined)
+        self.assertIn("encryption=mlkem", joined)
+        self.assertIn("pbk_charset=b64url", joined)
+        self.assertIn("spx_first=slash", joined)
+
 if __name__ == "__main__":
     unittest.main()
 

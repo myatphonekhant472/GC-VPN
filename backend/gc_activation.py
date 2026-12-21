@@ -443,7 +443,7 @@ def _connect_ipv4(host: str, port: int, timeout: float):
     # Fake-IP DNS (or refused/unreachable): resolve the real address.
     doh_ips, source = _doh_resolve_ipv4(host)
     if doh_ips:
-        print(f"subscription proxy: dns via {source}",
+        print(f"upstream connect: dns via {source}",
               file=sys.stderr, flush=True)
         return _connect_to_ipv4(doh_ips, port, timeout)
     if system_ips and not real_ips:
@@ -658,8 +658,16 @@ class PanelClient:
         self.username = os.environ.get("GC_PANEL_USERNAME", "").strip()
         self.password = os.environ.get("GC_PANEL_PASSWORD", "")
         self.jar = http.cookiejar.CookieJar()
+        # Same robust route as the subscription fetch: IPv4-only connect
+        # with fake-IP detection + DoH fallback (SNI/Host/TLS hostname
+        # preserved). Default handlers used system DNS, which on the
+        # Acer intermittently yields IPv6 (errno 101) or PassWall
+        # fake-IP answers and failed admin Extend with URLError even
+        # while the panel fallback read worked (2026-12-21).
         self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.jar))
+            urllib.request.HTTPCookieProcessor(self.jar),
+            _IPv4HTTPHandler(),
+            _IPv4HTTPSHandler(context=ssl.create_default_context()))
         self._logged_in = bool(self.token)
 
     def _request(self, method, path, payload=None, form=False, raw=False):
@@ -676,18 +684,33 @@ class PanelClient:
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with self.opener.open(req, timeout=PANEL_TIMEOUT) as resp:
-                body = resp.read().decode("utf-8", "replace")
-                status = resp.status
-        except urllib.error.HTTPError as e:
+        for attempt in (1, 2):
             try:
-                body = e.read().decode("utf-8", "replace") if e.fp else ""
-            except Exception:
-                body = ""
-            status = e.code
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            raise PanelError(f"panel မဆက်သွယ်နိုင်ပါ ({type(e).__name__})") from e
+                with self.opener.open(req, timeout=PANEL_TIMEOUT) as resp:
+                    body = resp.read().decode("utf-8", "replace")
+                    status = resp.status
+                break
+            except urllib.error.HTTPError as e:
+                try:
+                    body = e.read().decode("utf-8", "replace") if e.fp else ""
+                except Exception:
+                    body = ""
+                status = e.code
+                break
+            except (urllib.error.URLError, OSError,
+                    http.client.HTTPException) as e:
+                # Sanitized class only (dns/tls/timeout/errno): never
+                # the panel URL, secret path or token.
+                reason = _fetch_error_reason(e)
+                # Fast failures only: a refused/reset connect never
+                # reached the panel, so one retry is safe even for
+                # POSTs. No timeout retry -- that would double the
+                # wait past Cloudflare limits.
+                if attempt == 1 and reason in ("connection refused",
+                                              "connection reset"):
+                    continue
+                raise PanelError(
+                    f"panel မဆက်သွယ်နိုင်ပါ ({reason})") from e
         if raw:
             return status, body
         try:
@@ -722,7 +745,8 @@ class PanelClient:
                 with self.opener.open(req, timeout=PANEL_TIMEOUT) as resp:
                     parsed = json.loads(resp.read().decode("utf-8", "replace") or "{}")
             except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
-                raise PanelError("panel login မအောင်မြင်ပါ") from e
+                raise PanelError(
+                    f"panel login မအောင်မြင်ပါ ({_fetch_error_reason(e)})") from e
             if not isinstance(parsed, dict) or parsed.get("success") is False:
                 raise PanelError("panel login မအောင်မြင်ပါ (username/password စစ်ပါ)")
         else:

@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
@@ -423,6 +424,33 @@ class PanelFailurePageTest(AdminTest):
             # Timeout must not fall through to a second legacy call.
             with self.assertRaises(g.PanelError):
                 client.get_client("x")
+        finally:
+            os.environ.pop("GC_PANEL_URL", None)
+            os.environ.pop("GC_PANEL_TOKEN", None)
+
+    def test_panel_client_uses_ipv4_doh_handlers_and_classifies_error(self):
+        # Regression 2026-12-21: admin Extend failed URLError while the
+        # subscription panel-fallback read worked -- panel API used
+        # default system-DNS handlers (IPv6/fake-IP on the Acer).
+        os.environ["GC_PANEL_URL"] = "https://panel.example.invalid/secret"
+        os.environ["GC_PANEL_TOKEN"] = "dummy-token"
+        try:
+            client = g.PanelClient()
+            handler_types = [type(h) for h in client.opener.handlers]
+            self.assertIn(g._IPv4HTTPHandler, handler_types)
+            self.assertIn(g._IPv4HTTPSHandler, handler_types)
+            calls = []
+            class RefusingOpener:
+                def open(self, req, timeout=None):
+                    calls.append(1)
+                    raise urllib.error.URLError(
+                        ConnectionRefusedError(111, "refused"))
+            client.opener = RefusingOpener()
+            with self.assertRaises(g.PanelError) as ctx:
+                client._request("POST", "/panel/api/clients/update/x", {})
+            self.assertIn("connection refused", str(ctx.exception))
+            self.assertNotIn("panel.example", str(ctx.exception))
+            self.assertEqual(len(calls), 2)  # one safe retry
         finally:
             os.environ.pop("GC_PANEL_URL", None)
             os.environ.pop("GC_PANEL_TOKEN", None)

@@ -611,8 +611,8 @@ class SubscriptionProxyTest(unittest.TestCase):
             "streamSettings": _json.dumps({
                 "network": "tcp", "security": "reality",
                 "realitySettings": {
-                    "serverNames": ["www.example.com"],
-                    "shortIds": ["ab12"],
+                    "serverNames": ["", "www.example.com"],
+                    "shortIds": ["", "ab12"],
                     "settings": {"publicKey": "PUBKEY",
                                  "fingerprint": "chrome",
                                  "spiderX": "/"}}}),
@@ -641,7 +641,10 @@ class SubscriptionProxyTest(unittest.TestCase):
         finally:
             g.panel_client = old_panel_client
         self.assertEqual(status, 200)
-        text = body.decode()
+        # Subscription body must be base64 like 3x-ui emits, or the
+        # Hiddify core imports zero proxies.
+        import base64 as _b64
+        text = _b64.b64decode(body).decode()
         self.assertIn("vless://11111111-2222-4333-8444-555555555555"
                       "@panel.example.invalid:443", text)
         for part in ("security=reality", "pbk=PUBKEY", "sid=ab12",

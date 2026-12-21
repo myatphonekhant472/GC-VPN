@@ -894,10 +894,12 @@ def _build_client_uri(inbound, client, server_host):
         if not public_key:
             return None  # cannot build a working Reality URI without pbk
         params["pbk"] = public_key
-        short_ids = reality.get("shortIds") or []
+        # 3x-ui lists often start with an empty entry; an empty sid/sni
+        # makes sing-box drop the outbound ("No available server").
+        short_ids = [s for s in (reality.get("shortIds") or []) if s]
         if short_ids:
             params["sid"] = short_ids[0]
-        server_names = reality.get("serverNames") or []
+        server_names = [s for s in (reality.get("serverNames") or []) if s]
         sni = rsettings.get("serverName") or (server_names[0]
                                               if server_names else "")
         if sni:
@@ -984,7 +986,11 @@ def _panel_subscription_fallback(row, subscription_url):
                f"expire={expiry_ms // 1000 if expiry_ms else int(row['expires_at'])}",
                "profile-title": "GC VPN",
                "profile-update-interval": "12"}
-    return ("\n".join(uris) + "\n").encode(), headers
+    # 3x-ui subscription bodies are base64-encoded URI lists; Hiddify's
+    # core base64-decodes the body, so plain text imported the metadata
+    # but zero proxies ("No available server", 2026-12-21).
+    body = base64.b64encode(("\n".join(uris) + "\n").encode())
+    return body, headers
 
 
 def _set_panel_email(row_id, email):

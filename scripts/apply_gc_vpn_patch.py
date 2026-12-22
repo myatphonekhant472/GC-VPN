@@ -42,6 +42,12 @@ def main() -> None:
     ap.add_argument("fork", help="path to the hiddify-app checkout to transform")
     ap.add_argument("--version", default="0.1.0+1", help="GC Bridge version (default 0.1.0+1)")
     args = ap.parse_args()
+    # The +build part is Android's versionCode and must increase every
+    # release; without it Flutter defaults versionCode to 1 and the APK
+    # cannot install over the previous version (hit on 1.0.5, 2026-12-21).
+    # Fail here, before the ~10-minute build, not after it.
+    if not re.fullmatch(r"\d+\.\d+\.\d+\+\d+", args.version):
+        fail(f"version must look like 1.0.5+6 (with +build number), got {args.version!r}")
     fork = Path(args.fork).resolve()
     if not (fork / "pubspec.yaml").is_file():
         fail(f"{fork} does not look like a hiddify-app checkout (no pubspec.yaml)")
@@ -214,6 +220,57 @@ def main() -> None:
     for translation in (fork / "assets/translations").glob("*.i18n.json"):
         text = translation.read_text(encoding="utf-8")
         updated = re.sub(r'"appTitle": "[^"]*"', f'"appTitle": "{APP_NAME}"', text)
+        # Customer-visible upstream name in dialog/translation text (e.g. the
+        # crash dialog "Hiddify crashed last time", seen 2026-12-22): rename
+        # to GC Bridge in every language. Keep the GPL attribution line
+        # ("info(rich)") and literal upstream CLI names (HiddifyCli) intact.
+        lines = []
+        for line in updated.split("\n"):
+            if '"info(rich)"' not in line and '": "' in line:
+                # values only: keys like "sendHiddify" are code identifiers
+                key, _, value = line.partition('": "')
+                value = value.replace("HiddifyCli", "\x00CLI\x00")
+                value = value.replace("Hiddify", APP_NAME)
+                value = value.replace("\x00CLI\x00", "HiddifyCli")
+                line = key + '": "' + value
+            lines.append(line)
+        updated = "\n".join(lines)
+        updated = updated.replace("https://hiddify.com/manager/",
+                                  "https://t.me/Arcade2028")
+        # Crash/problem report wording: reports go to GC IT Solutions on
+        # Telegram (@Arcade2028, set in Constants above), not to a Hiddify
+        # support bot / Sentry / email (those picker entries are removed
+        # below). English + Myanmar; other languages keep the renamed text.
+        for old, new in (
+            ("Send a report so we can fix it. The logs come along.",
+             "Send a report to GC IT Solutions on Telegram (@Arcade2028) "
+             "so we can fix it. The logs come along."),
+            ("ပြင်ဆင်နိုင်ရန် အစီရင်ခံစာ ပို့ပါ။ log များ တွဲပါသွားမည်။",
+             "ပြင်ဆင်နိုင်ရန် Telegram (@Arcade2028) တွင် GC IT Solutions "
+             "ထံ အစီရင်ခံစာ ပို့ပါ။ log များ တွဲပါသွားမည်။"),
+            ("Tell us what went wrong. The logs come along.",
+             "Tell GC IT Solutions on Telegram (@Arcade2028) what went "
+             "wrong. The logs come along."),
+            ("Could not send the report. Try email or Telegram instead.",
+             "Could not send the report. Try Telegram instead."),
+            ("အစီရင်ခံစာ မပို့နိုင်ပါ။ အီးမေးလ် သို့မဟုတ် Telegram ဖြင့် ကြိုးစားကြည့်ပါ။",
+             "အစီရင်ခံစာ မပို့နိုင်ပါ။ Telegram ဖြင့် ကြိုးစားကြည့်ပါ။"),
+            ("Open the support bot and tap Start",
+             "Open GC IT Solutions on Telegram (@Arcade2028)"),
+            ("ထောက်ပံ့ရေး ဘော့ကိုဖွင့်ပြီး Start ကို နှိပ်ပါ",
+             "Telegram တွင် GC IT Solutions (@Arcade2028) ကို ဖွင့်ပါ"),
+            ('"openBotButton": "Open bot"', '"openBotButton": "Open Telegram"'),
+            ('"openBotButton": "ဘော့ဖွင့်ရန်"', '"openBotButton": "Telegram ဖွင့်ရန်"'),
+            ("Attach the report in the bot chat and send it",
+             "Attach the report in the chat and send it"),
+            ("ဘော့စကားပြောခန်းတွင် အစီရင်ခံစာကို တွဲပြီး ပို့ပါ",
+             "စကားပြောခန်းတွင် အစီရင်ခံစာကို တွဲပြီး ပို့ပါ"),
+            ("Private: only the GC Bridge support team sees the report.",
+             "Private: only GC IT Solutions sees the report."),
+            ("Private: only the GC Bridge team reads the report.",
+             "Private: only GC IT Solutions reads the report."),
+        ):
+            updated = updated.replace(old, new)
         if updated != text:
             translation.write_text(updated, encoding="utf-8")
 
@@ -492,9 +549,10 @@ def main() -> None:
         fail("about betaUpdates tile anchor not found")
     about.write_text(text, encoding="utf-8")
 
-    # Bug report destinations: GC Telegram + local save only. Drop the
-    # Hiddify Sentry upload, bug@hiddify.com email and GitHub issue options
-    # from the crash/report dialog picker (2026-12-20).
+    # Bug report destinations: GC Telegram (@Arcade2028) + local save only.
+    # Drop the Hiddify Sentry upload, bug@hiddify.com email and GitHub issue
+    # options from the crash/report dialog picker (2026-12-20; Telegram
+    # confirmed again 2026-12-22).
     crash = fork / "lib/features/crash_report/widget/crash_report_dialog.dart"
     text = crash.read_text(encoding="utf-8")
     for old in (
@@ -507,7 +565,18 @@ def main() -> None:
             text = text.replace(old, "", 1)
         elif "ReportChannel.email, icon" in text or "label: 'Hiddify'" in text:
             fail("crash report destination anchor not found")
+    text = text.replace("'problem': 'Hiddify crashed: ${crash.headline}'",
+                        "'problem': 'GC Bridge crashed: ${crash.headline}'")
     crash.write_text(text, encoding="utf-8")
+
+    # Hard-coded upstream wordmark on the phone-import page (unreachable in
+    # the locked-down build, but never show the upstream name to customers).
+    replace(
+        fork / "lib/features/profile/add/phone_import/phone_import_page.dart",
+        '<span class="word">Hiddify</span>',
+        '<span class="word">GC Bridge</span>',
+        required=False,
+    )
 
     # Config-editor protocol doc links: sing-box docs, never hiddify.com.
     replace(

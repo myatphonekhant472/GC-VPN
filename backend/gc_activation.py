@@ -1448,16 +1448,20 @@ def latest_version(fetch=_fetch_latest_release, now=None):
         tag = str(rel.get("tag_name", "")).strip().lstrip("vV")
         if not tag:
             raise ValueError("no tag")
+        # Download URLs go through the dl.gcworld.me mirror (Cloudflare
+        # Worker streaming the GitHub asset): github.com is ISP-blocked
+        # for many customers, so a direct GitHub link fails without a VPN.
+        # Asset presence is still checked so a release missing a file
+        # yields None instead of a mirror 404.
         android_url = windows_url = None
         for asset in rel.get("assets", []):
             name = str(asset.get("name", ""))
-            url = asset.get("browser_download_url")
             if name == "app-arm64-v8a-release.apk":
-                android_url = url
+                android_url = "https://dl.gcworld.me/android"
             elif name.startswith(("GC-Bridge-Windows-Setup-",
                                       "GC-VPN-Windows-Setup-")) \
                         and name.endswith(".exe"):
-                windows_url = url
+                windows_url = "https://dl.gcworld.me/windows"
         data = {"latest": tag, "android_url": android_url,
                 "windows_url": windows_url}
     except Exception as e:  # noqa: BLE001 - update check must never break

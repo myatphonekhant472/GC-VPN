@@ -999,8 +999,9 @@ class LatestVersionTest(unittest.TestCase):
             return self._release()
         data = g.latest_version(fetch=fetch, now=1000.0)
         self.assertEqual(data["latest"], "1.0.4")
-        self.assertEqual(data["android_url"], "https://example.invalid/app.apk")
-        self.assertEqual(data["windows_url"], "https://example.invalid/setup.exe")
+        # URLs go through the dl.gcworld.me mirror, not GitHub directly
+        self.assertEqual(data["android_url"], "https://dl.gcworld.me/android")
+        self.assertEqual(data["windows_url"], "https://dl.gcworld.me/windows")
         g.latest_version(fetch=fetch, now=1000.0 + 60)
         self.assertEqual(len(calls), 1)  # cached within 10 minutes
         g.latest_version(fetch=fetch, now=1000.0 + 601)
@@ -1016,7 +1017,7 @@ class LatestVersionTest(unittest.TestCase):
         data = g.latest_version(fetch=lambda: rel, now=4000.0)
         self.assertEqual(data["latest"], "1.0.5")
         self.assertEqual(data["windows_url"],
-                         "https://example.invalid/bridge.exe")
+                         "https://dl.gcworld.me/windows")
 
     def test_fetch_failure_silent_then_stale_cache(self):
         def boom():

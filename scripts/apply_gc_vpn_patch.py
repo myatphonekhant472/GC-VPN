@@ -547,6 +547,34 @@ def main() -> None:
         "", text, count=1, flags=re.S)
     if n != 1 and "betaUpdates" in text:
         fail("about betaUpdates tile anchor not found")
+    # Check for updates lives only in Settings (GC tile with feedback
+    # dialog); remove the duplicate upstream tile inside About, plus its
+    # now-unused listener/state/imports (2026-12-22, Myat).
+    text, n = re.subn(
+        r"      if \(appInfo\.release\.allowCustomUpdateChecker\)\n        ListTile\(\n          title: Text\(t\.pages\.about\.checkForUpdate\),.*?\n        \),\n",
+        "", text, count=1, flags=re.S)
+    if n != 1 and "checkForUpdate" in text:
+        fail("about checkForUpdate tile anchor not found")
+    text, n = re.subn(
+        r"    final appUpdate = ref\.watch\(appUpdateNotifierProvider\);\n\n"
+        r"    ref\.listen\(appUpdateNotifierProvider,.*?\n    \}\);\n\n",
+        "", text, count=1, flags=re.S)
+    if n != 1 and "appUpdateNotifierProvider" in text:
+        fail("about appUpdate listener anchor not found")
+    for imp, symbol in (
+        ("import 'package:hiddify/core/model/failures.dart';\n", "presentShortError"),
+        ("import 'package:hiddify/core/notification/in_app_notification_controller.dart';\n",
+         "inAppNotificationControllerProvider"),
+        ("import 'package:hiddify/core/router/dialog/dialog_notifier.dart';\n",
+         "dialogNotifierProvider"),
+        ("import 'package:hiddify/features/app_update/notifier/app_update_notifier.dart';\n",
+         "appUpdateNotifierProvider"),
+        ("import 'package:hiddify/features/app_update/notifier/app_update_state.dart';\n",
+         "AppUpdateState"),
+    ):
+        # Only drop imports whose symbols no longer appear in the file.
+        if imp in text and symbol not in text:
+            text = text.replace(imp, "", 1)
     about.write_text(text, encoding="utf-8")
 
     # Bug report destinations: GC Telegram (@Arcade2028) + local save only.

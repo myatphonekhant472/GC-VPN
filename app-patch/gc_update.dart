@@ -2,15 +2,18 @@
 // Asks the activation backend (activate.gcworld.me/v1/version) for the
 // latest release instead of the GitHub API directly: the backend domain is
 // reachable without another VPN and is not rate-limited per shared CGNAT
-// IP. No silent auto-install — the customer taps Update, the platform
-// download/install flow opens, and they confirm there.
+// IP. No silent auto-install — the customer taps Update, the file
+// downloads in-app with progress, and they confirm in the installer.
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:hiddify/utils/platform_utils.dart';
 import 'package:hiddify/utils/uri_utils.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gc_strings.dart';
@@ -71,38 +74,206 @@ Future<GcUpdateInfo?> _fetchLatest() async {
   }
 }
 
+
+const _platform = MethodChannel('com.hiddify.app/platform');
+
+enum _UpdatePhase { idle, downloading, installing, needsPermission, failed }
+
+/// Download the update inside the app (with progress), then launch the
+/// platform installer. Android uses the upstream install_apk channel
+/// (FileProvider + unknown-sources permission flow); Windows runs the
+/// downloaded Setup EXE. Any failure offers the browser download page.
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({required this.info});
+  final GcUpdateInfo info;
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  _UpdatePhase _phase = _UpdatePhase.idle;
+  double? _progress;
+  bool _cancelled = false;
+  HttpClient? _client;
+  File? _downloaded;
+
+  Future<void> _snooze() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('gc_update_snooze_version', widget.info.latest);
+    await prefs.setInt(
+      'gc_update_snooze_until',
+      DateTime.now().add(const Duration(days: 3)).millisecondsSinceEpoch,
+    );
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _openBrowser() async {
+    Navigator.of(context).pop();
+    await UriUtils.tryLaunch(Uri.parse(widget.info.downloadUrl));
+  }
+
+  Future<File> _download() async {
+    final dir = Directory(
+      p.join((await getTemporaryDirectory()).path, 'updates'),
+    );
+    await dir.create(recursive: true);
+    final name = PlatformUtils.isWindows
+        ? 'GC-Bridge-Windows-Setup-${widget.info.latest}.exe'
+        : 'gc-bridge-${widget.info.latest}.apk';
+    final file = File(p.join(dir.path, name));
+    final client = _client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    final req = await client.getUrl(Uri.parse(widget.info.downloadUrl));
+    final resp = await req.close();
+    if (resp.statusCode < 200 || resp.statusCode > 299) {
+      throw HttpException('HTTP ${resp.statusCode}');
+    }
+    final total = resp.contentLength;
+    var received = 0;
+    final sink = file.openWrite();
+    try {
+      await for (final chunk in resp) {
+        if (_cancelled) throw const _UpdateCancelled();
+        sink.add(chunk);
+        received += chunk.length;
+        if (mounted) {
+          setState(
+            () => _progress =
+                total > 0 ? (received / total).clamp(0.0, 1.0) : null,
+          );
+        }
+      }
+    } finally {
+      await sink.close();
+    }
+    if (total > 0 && received != total) {
+      throw const HttpException('incomplete download');
+    }
+    return file;
+  }
+
+  Future<void> _install(File file) async {
+    if (mounted) setState(() => _phase = _UpdatePhase.installing);
+    if (PlatformUtils.isWindows) {
+      await Process.start(file.path, const [], mode: ProcessStartMode.detached);
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final started = await _platform.invokeMethod<String>(
+      'install_apk',
+      file.path,
+    );
+    if (!mounted) return;
+    if (started == 'permission') {
+      setState(() => _phase = _UpdatePhase.needsPermission);
+    } else if (started == 'store') {
+      setState(() => _phase = _UpdatePhase.failed);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _start() async {
+    _cancelled = false;
+    setState(() {
+      _phase = _UpdatePhase.downloading;
+      _progress = null;
+    });
+    try {
+      final file = _downloaded ??= await _download();
+      if (_cancelled) return;
+      await _install(file);
+    } on _UpdateCancelled {
+      if (mounted) setState(() => _phase = _UpdatePhase.idle);
+    } catch (_) {
+      _downloaded = null;
+      if (mounted) setState(() => _phase = _UpdatePhase.failed);
+    } finally {
+      _client?.close(force: true);
+      _client = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = GcStrings.of(context);
+    final busy =
+        _phase == _UpdatePhase.downloading ||
+        _phase == _UpdatePhase.installing;
+    return PopScope(
+      canPop: !busy,
+      child: AlertDialog(
+        title: Text(s.updateTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(s.updateBody(widget.info.latest)),
+            if (_phase == _UpdatePhase.downloading) ...[
+              const SizedBox(height: 16),
+              LinearProgressIndicator(value: _progress),
+              const SizedBox(height: 6),
+              Text(
+                _progress == null
+                    ? s.updateDownloading
+                    : '${s.updateDownloading} ${(_progress! * 100).round()}%',
+              ),
+            ],
+            if (_phase == _UpdatePhase.installing) ...[
+              const SizedBox(height: 16),
+              Text(s.updateInstalling),
+            ],
+            if (_phase == _UpdatePhase.needsPermission) ...[
+              const SizedBox(height: 16),
+              Text(s.updateAllowInstall),
+            ],
+            if (_phase == _UpdatePhase.failed) ...[
+              const SizedBox(height: 16),
+              Text(s.updateDownloadFailed),
+            ],
+          ],
+        ),
+        actions: switch (_phase) {
+          _UpdatePhase.downloading => [
+            TextButton(
+              onPressed: () {
+                _cancelled = true;
+                _client?.close(force: true);
+              },
+              child: Text(s.cancel),
+            ),
+          ],
+          _UpdatePhase.installing => const <Widget>[],
+          _UpdatePhase.needsPermission => [
+            TextButton(onPressed: _snooze, child: Text(s.updateLater)),
+            FilledButton(onPressed: _start, child: Text(s.retry)),
+          ],
+          _UpdatePhase.failed => [
+            TextButton(
+              onPressed: _openBrowser,
+              child: Text(s.openDownloadPage),
+            ),
+            FilledButton(onPressed: _start, child: Text(s.retry)),
+          ],
+          _UpdatePhase.idle => [
+            TextButton(onPressed: _snooze, child: Text(s.updateLater)),
+            FilledButton(onPressed: _start, child: Text(s.updateNow)),
+          ],
+        },
+      ),
+    );
+  }
+}
+
+class _UpdateCancelled implements Exception {
+  const _UpdateCancelled();
+}
+
 Future<void> _showUpdateDialog(BuildContext context, GcUpdateInfo info) {
-  final s = GcStrings.of(context);
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(s.updateTitle),
-      content: Text(s.updateBody(info.latest)),
-      actions: [
-        TextButton(
-          onPressed: () async {
-            // Later: snooze this version for 3 days, don't nag each launch.
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('gc_update_snooze_version', info.latest);
-            await prefs.setInt(
-              'gc_update_snooze_until',
-              DateTime.now()
-                  .add(const Duration(days: 3))
-                  .millisecondsSinceEpoch,
-            );
-            if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-          },
-          child: Text(s.updateLater),
-        ),
-        FilledButton(
-          onPressed: () async {
-            Navigator.of(dialogContext).pop();
-            await UriUtils.tryLaunch(Uri.parse(info.downloadUrl));
-          },
-          child: Text(s.updateNow),
-        ),
-      ],
-    ),
+    builder: (_) => _UpdateDialog(info: info),
   );
 }
 

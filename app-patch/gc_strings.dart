@@ -90,6 +90,22 @@ class GcStrings {
             'ထပ်ကြိုးစားပါ။',
       );
   String get ok => _t('OK', 'ဟုတ်ကဲ့');
+  String get updateDownloading =>
+      _t('Downloading update…', 'Update download လုပ်နေပါတယ်…');
+  String get updateInstalling =>
+      _t('Starting installer…', 'Installer စတင်နေပါတယ်…');
+  String get updateAllowInstall => _t(
+        'Please allow GC Bridge to install apps, then tap Update again.',
+        'GC Bridge ကို app install ခွင့်ပြုပြီး Update ကို ထပ်နှိပ်ပါ။',
+      );
+  String get updateDownloadFailed => _t(
+        'Download failed. You can try again or open the download page.',
+        'Download မရပါ။ ထပ်ကြိုးစားပါ သို့မဟုတ် download page ကို ဖွင့်ပါ။',
+      );
+  String get cancel => _t('Cancel', 'မလုပ်တော့ပါ');
+  String get retry => _t('Try again', 'ထပ်ကြိုးစားမည်');
+  String get openDownloadPage =>
+      _t('Open download page', 'Download page ဖွင့်မည်');
   String get help => _t('Help / Report a bug', 'အကူအညီ / Bug report ရန်');
   String get footerLine => _t(
         'Singapore • Pi-hole • Fewer ads',

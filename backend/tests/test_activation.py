@@ -1002,7 +1002,9 @@ class LatestVersionTest(unittest.TestCase):
         self.assertEqual(data["android_url"], "https://example.invalid/app.apk")
         self.assertEqual(data["windows_url"], "https://example.invalid/setup.exe")
         g.latest_version(fetch=fetch, now=1000.0 + 60)
-        self.assertEqual(len(calls), 1)  # cached within the hour
+        self.assertEqual(len(calls), 1)  # cached within 10 minutes
+        g.latest_version(fetch=fetch, now=1000.0 + 601)
+        self.assertEqual(len(calls), 2)  # refetched after cache expiry
 
     def test_gc_bridge_setup_name_accepted(self):
         rel = {"tag_name": "v1.0.5", "assets": [

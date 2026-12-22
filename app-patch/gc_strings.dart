@@ -79,9 +79,17 @@ class GcStrings {
   String get updateNow => _t('Update', 'Update လုပ်မည်');
   String get updateLater => _t('Later', 'နောက်မှ');
   String updateUpToDate(String version) => _t(
-        'You are on the latest version (v$version).',
+        "You're up to date (v$version).",
         'နောက်ဆုံး version (v$version) ကို သုံးနေပါတယ်။',
       );
+  String get updateChecking => _t('Checking…', 'စစ်နေပါတယ်…');
+  String get updateCheckFailed => _t(
+        'Could not check for updates. Please check your internet '
+            'connection and try again.',
+        'Update စစ်၍ မရပါ။ Internet connection ကို စစ်ပြီး '
+            'ထပ်ကြိုးစားပါ။',
+      );
+  String get ok => _t('OK', 'ဟုတ်ကဲ့');
   String get help => _t('Help / Report a bug', 'အကူအညီ / Bug report ရန်');
   String get footerLine => _t(
         'Singapore • Pi-hole • Fewer ads',

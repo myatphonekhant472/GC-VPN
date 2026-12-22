@@ -1422,7 +1422,7 @@ def _code_page(code, customer):
 GITHUB_LATEST_RELEASE = (
     "https://api.github.com/repos/myatphonekhant472/GC-VPN/releases/latest")
 _version_cache = {"at": 0.0, "data": None}
-VERSION_CACHE_SECONDS = 3600
+VERSION_CACHE_SECONDS = 600  # 10 min: new releases show up in-app sooner
 
 
 def _fetch_latest_release():
@@ -1437,7 +1437,7 @@ def _fetch_latest_release():
 def latest_version(fetch=_fetch_latest_release, now=None):
     """{latest, android_url, windows_url} for the app update check.
 
-    Cached for an hour; on fetch failure the stale cache is served, or
+    Cached for 10 minutes; on fetch failure the stale cache is served, or
     latest=None (app stays silent) when nothing is cached yet.
     """
     now = time.time() if now is None else now

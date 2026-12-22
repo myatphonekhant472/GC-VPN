@@ -146,18 +146,47 @@ class _GcCheckUpdateTileState extends State<GcCheckUpdateTile> {
     });
   }
 
-  Future<void> _check() async {
-    setState(() => _checking = true);
-    final info = await _fetchLatest();
-    final current = (await PackageInfo.fromPlatform()).version;
-    if (!mounted) return;
-    setState(() => _checking = false);
+  Future<void> _showMessage(String message) {
     final s = GcStrings.of(context);
-    if (info != null && gcCompareVersions(info.latest, current) > 0) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        content: Text(message),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(s.ok),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _check() async {
+    // Manual check: always visible feedback, and ignores the Later snooze.
+    // (A SnackBar alone was easy to miss behind the bottom navigation, and
+    // a failed fetch used to look identical to "up to date".)
+    setState(() => _checking = true);
+    GcUpdateInfo? info;
+    var current = _version ?? '';
+    try {
+      info = await _fetchLatest();
+      current = (await PackageInfo.fromPlatform()).version;
+    } catch (_) {
+      info = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      if (current.isNotEmpty) _version = current;
+    });
+    final s = GcStrings.of(context);
+    if (info == null) {
+      await _showMessage(s.updateCheckFailed);
+    } else if (gcCompareVersions(info.latest, current) > 0) {
       await _showUpdateDialog(context, info);
     } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(s.updateUpToDate(current))));
+      await _showMessage(s.updateUpToDate(current));
     }
   }
 
@@ -167,7 +196,11 @@ class _GcCheckUpdateTileState extends State<GcCheckUpdateTile> {
     return ListTile(
       leading: const Icon(Icons.system_update_rounded),
       title: Text(s.checkUpdate),
-      subtitle: Text(_version == null ? '' : 'v$_version'),
+      subtitle: Text(
+        _checking
+            ? s.updateChecking
+            : (_version == null ? '' : 'v$_version'),
+      ),
       trailing: _checking
           ? const SizedBox(
               width: 20,

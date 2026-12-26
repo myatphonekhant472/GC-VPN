@@ -1472,6 +1472,58 @@ COMPONENT Runtime OPTIONAL RENAME GCBridgeCore.exe)""",
             'gtk_window_set_title(window, "GC Bridge");')
     replace(linux_app, "gtk_window_set_default_size(window, 1280, 720);",
             "gtk_window_set_default_size(window, 1100, 760);")
+    # Default to Flutter's software renderer. Upstream only picks it when
+    # GTK cannot create a GL context, but on Mint in VMware the GL context
+    # succeeds and Impeller then draws a blank white window (menu launch,
+    # 2026-12-26; FLUTTER_LINUX_RENDERER=software rendered fine). GC Bridge's
+    # UI is a simple two-tab screen, so software rendering's CPU cost is
+    # acceptable and predictable on VMs and old GPUs alike; returning TRUE
+    # also keeps the caller's Impeller-disable path. An explicitly set
+    # FLUTTER_LINUX_RENDERER is still respected, so hardware rendering can
+    # be re-enabled per launch for testing.
+    replace(linux_app, """// Chooses Flutter's software renderer when GTK cannot give the window an OpenGL
+// context. Flutter's view makes the same call when it is realized, and when it
+// fails the view has no compositor and stays black: it does not fall back by
+// itself. On Wayland with Mesa 26.3.1, GTK 3 fails with "No available
+// configurations for the given pixel format", for hardware and software GL.
+// The engine reads FLUTTER_LINUX_RENDERER when fl_view_new creates it, so this
+// must run before that, on a realized window. A value the user set is kept.
+// Returns whether the software renderer is used.
+static gboolean use_software_renderer_without_opengl(GtkWindow *window)
+{
+  const gchar *renderer = g_getenv("FLUTTER_LINUX_RENDERER");
+  if (renderer != nullptr)
+    return g_strcmp0(renderer, "software") == 0;
+
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GdkGLContext) context = gdk_window_create_gl_context(
+      gtk_widget_get_window(GTK_WIDGET(window)), &error);
+  if (context != nullptr && gdk_gl_context_realize(context, &error))
+    return FALSE;
+
+  g_warning("OpenGL is not available (%s), so Flutter's software renderer is used",
+            error != nullptr ? error->message : "unknown error");
+  g_setenv("FLUTTER_LINUX_RENDERER", "software", TRUE);
+  return TRUE;
+}""", """// GC Bridge defaults to Flutter's software renderer: on Linux Mint in
+// VMware, GTK creates a GL context successfully but Impeller then draws a
+// blank white window, so upstream's probe-then-fall-back never triggers.
+// The UI is simple enough that software rendering's CPU cost is fine, and
+// it behaves the same on VMs and old GPUs. The engine reads
+// FLUTTER_LINUX_RENDERER when fl_view_new creates it, so this must run
+// before that. A value the user set explicitly is kept, so hardware
+// rendering can still be requested per launch. Returns whether the
+// software renderer is used (TRUE also disables Impeller in the caller).
+static gboolean use_software_renderer_without_opengl(GtkWindow *window)
+{
+  (void)window;
+  const gchar *renderer = g_getenv("FLUTTER_LINUX_RENDERER");
+  if (renderer != nullptr)
+    return g_strcmp0(renderer, "software") == 0;
+
+  g_setenv("FLUTTER_LINUX_RENDERER", "software", TRUE);
+  return TRUE;
+}""")
     # Launcher icon: the .deb config below points at the GC logo copied in
     # 4e; also replace the upstream source icon in place, since pubspec
     # bundles it as an asset and other packaging configs reference it.

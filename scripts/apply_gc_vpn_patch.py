@@ -728,22 +728,42 @@ def main() -> None:
         fail("deep-link add-profile surface remains")
     # No profile (e.g. profile deleted) -> back to the activation-code entry,
     # never an empty home where outside keys could be added.
-    text = text.replace(
-        """    final bool showProfilesAction;
-    if (isMobileBreakpoint == true) {
-      showProfilesAction = false;
-    } else {
-      showProfilesAction = ref.watch(hasAnyProfileProvider).value ?? false;
-    }""",
-        """    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value;
-    final bool showProfilesAction;
+    # No Profiles tab at ANY width (2026-12-26): the wide-layout rail
+    # branch exposed the profiles list (share/edit/delete) on Linux and
+    # Windows while mobile hid it. Customers have one activation-code
+    # profile, so showProfilesAction is always false; the remaining
+    # wide-layout rail branches go in 4o below.
+    gc_show_profiles = (
+        "    // GC Bridge: no Profiles tab at any width; Home/Settings only.\n"
+        "    const showProfilesAction = false;"
+    )
+    if gc_show_profiles not in text:
+        # Already-patched form (hasAnyProfile is declared earlier, above
+        # the gcNeedsActivation block inserted below).
+        old_patched = """    final bool showProfilesAction;
     if (isMobileBreakpoint == true) {
       showProfilesAction = false;
     } else {
       showProfilesAction = hasAnyProfile ?? false;
-    }""",
-        1,
-    )
+    }"""
+        # Fresh upstream form (hasAnyProfile not declared yet).
+        fresh = """    final bool showProfilesAction;
+    if (isMobileBreakpoint == true) {
+      showProfilesAction = false;
+    } else {
+      showProfilesAction = ref.watch(hasAnyProfileProvider).value ?? false;
+    }"""
+        if old_patched in text:
+            text = text.replace(old_patched, gc_show_profiles, 1)
+        elif fresh in text:
+            text = text.replace(
+                fresh,
+                "    final hasAnyProfile = ref.watch(hasAnyProfileProvider).value;\n"
+                + gc_show_profiles,
+                1,
+            )
+        else:
+            fail("showProfilesAction anchor not found in routing_config_notifier.dart")
     text = text.replace(
         """        } else if (state.matchedLocation == '/intro') {
           // Intro is completed
@@ -754,7 +774,11 @@ def main() -> None:
           // Current page in '/intro'""",
         1,
     )
-    if "hasAnyProfile == false) {\n          return '/intro';" not in text:
+    # Either form counts as applied: the gcNeedsActivation block below
+    # rewrites the hasAnyProfile form, so on a re-run only that form is
+    # present and the branch must not be inserted a second time.
+    if ("hasAnyProfile == false) {\n          return '/intro';" not in text
+            and "gcNeedsActivation) {\n          return '/intro';" not in text):
         text = text.replace(
             """        } else if (url != null && isHomeWidgetLink(Uri.parse(url))) {""",
             """        } else if (hasAnyProfile == false) {
@@ -762,7 +786,8 @@ def main() -> None:
         } else if (url != null && isHomeWidgetLink(Uri.parse(url))) {""",
             1,
         )
-    if "hasAnyProfile == false) {\n          return '/intro';" not in text:
+    if ("hasAnyProfile == false) {\n          return '/intro';" not in text
+            and "gcNeedsActivation) {\n          return '/intro';" not in text):
         fail("no-profile redirect anchor not found")
     # Expired / out-of-traffic / long-broken subscription also returns to the
     # activation screen so a fresh activation code can be entered.
@@ -1524,6 +1549,99 @@ static gboolean use_software_renderer_without_opengl(GtkWindow *window)
   g_setenv("FLUTTER_LINUX_RENDERER", "software", TRUE);
   return TRUE;
 }""")
+    # Root-launch guard (2026-12-26): `sudo gc-bridge` runs the app with
+    # HOME=/root, so activation/profile data lands in
+    # /root/.local/share/me.gcworld.gcbridge and a later normal menu
+    # launch asks for the activation code again (seen in the Mint VM
+    # test). The app must run as the normal user; it asks for the
+    # password itself (pkexec) when connecting. Refuse a sudo launch
+    # before the app starts, with a dialog for menu/terminal launches
+    # alike and stderr as the fallback when GTK cannot initialise
+    # (e.g. no display access under sudo). A real root login (no
+    # SUDO_USER, or SUDO_USER=root) is left alone.
+    linux_main = fork / "linux/main.cc"
+    replace(
+        linux_main,
+        """#include "my_application.h"
+
+#include <cstring>
+
+// The tray (tray_manager) uses libayatana-appindicator3, which warns on every start that it is
+// deprecated in favour of libayatana-appindicator-glib. That library is not on Ubuntu 22.04 or
+// Debian 12, so the tray stays on the old one and only this line is dropped; the library's other
+// warnings (no session bus, no tray host) still show.
+static void drop_appindicator_deprecation(const gchar *domain, GLogLevelFlags level, const gchar *message,
+                                          gpointer data)
+{
+  if (message != nullptr && strstr(message, "libayatana-appindicator is deprecated") != nullptr)
+    return;
+  g_log_default_handler(domain, level, message, data);
+}
+
+int main(int argc, char** argv) {
+  g_log_set_handler("libayatana-appindicator", G_LOG_LEVEL_WARNING, drop_appindicator_deprecation, nullptr);
+  g_autoptr(MyApplication) app = my_application_new();
+  return g_application_run(G_APPLICATION(app), argc, argv);
+}
+""",
+        """#include "my_application.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unistd.h>
+
+// The tray (tray_manager) uses libayatana-appindicator3, which warns on every start that it is
+// deprecated in favour of libayatana-appindicator-glib. That library is not on Ubuntu 22.04 or
+// Debian 12, so the tray stays on the old one and only this line is dropped; the library's other
+// warnings (no session bus, no tray host) still show.
+static void drop_appindicator_deprecation(const gchar *domain, GLogLevelFlags level, const gchar *message,
+                                          gpointer data)
+{
+  if (message != nullptr && strstr(message, "libayatana-appindicator is deprecated") != nullptr)
+    return;
+  g_log_default_handler(domain, level, message, data);
+}
+
+// GC Bridge must run as the normal user, never through sudo: under sudo
+// HOME is /root, so the activation/profile data is written where a later
+// normal launch cannot see it and the app asks for the activation code
+// again. Connecting already asks for the password itself (pkexec), so a
+// sudo launch gains nothing. A real root login (no SUDO_USER, or
+// SUDO_USER=root) is not a sudo launch and is left alone.
+static bool launched_with_sudo()
+{
+  if (geteuid() != 0)
+    return false;
+  const char *sudo_user = getenv("SUDO_USER");
+  return sudo_user != nullptr && sudo_user[0] != '\\0' && strcmp(sudo_user, "root") != 0;
+}
+
+int main(int argc, char** argv) {
+  if (launched_with_sudo()) {
+    const char *message =
+        "GC Bridge should not be run with sudo.\\n\\n"
+        "Please open GC Bridge normally from the menu, without sudo. "
+        "It will ask for your password itself when it connects.\\n\\n"
+        "GC Bridge ကို sudo နဲ့ မဖွင့်ပါနဲ့။ Menu ကနေ ပုံမှန်ဖွင့်ပါ။ "
+        "ချိတ်တဲ့အခါ password ကို app က တောင်းပါလိမ့်မယ်။";
+    fprintf(stderr, "%s\\n", message);
+    if (gtk_init_check(&argc, &argv)) {
+      GtkWidget *dialog = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+                                                 GTK_BUTTONS_OK, "%s", message);
+      gtk_window_set_title(GTK_WINDOW(dialog), "GC Bridge");
+      gtk_dialog_run(GTK_DIALOG(dialog));
+      gtk_widget_destroy(dialog);
+    }
+    return 1;
+  }
+  g_log_set_handler("libayatana-appindicator", G_LOG_LEVEL_WARNING, drop_appindicator_deprecation, nullptr);
+  g_autoptr(MyApplication) app = my_application_new();
+  return g_application_run(G_APPLICATION(app), argc, argv);
+}
+""",
+    )
+
     # Launcher icon: the .deb config below points at the GC logo copied in
     # 4e; also replace the upstream source icon in place, since pubspec
     # bundles it as an asset and other packaging configs reference it.
@@ -1684,6 +1802,264 @@ supported_mime_type:
         encoding="utf-8",
     )
 
+    # 4n. VPN-service TLS backport (2026-12-26). The bundled core 6.2.1
+    # admin_bgservice serves TLS only, with a pinned self-signed
+    # certificate at <service data dir>/control.crt (0644, beside
+    # control.secret), but the pinned app snapshot still opened its
+    # service channels with ChannelCredentials.insecure(): a normal
+    # (non-sudo) Linux connect died on the 5s status timeout in
+    # _applyServiceSystemProxy, and kill-switch/status probes on
+    # _onServiceChannel silently never answered. Sudo masked it by
+    # running TUN in-process. Upstream main fixed this with
+    # service_credentials.dart + an isCertificate pin helper; backport
+    # both verbatim and thread the certificate the same way upstream
+    # does (installed service: readServiceCertificate(_dataDir), where
+    # _dataDir is /var/lib/hiddify-admin-bgservice on Linux and
+    # %PROGRAMDATA%\Hiddify\AdminBgService on Windows). No control.crt
+    # (older core) falls back to insecure, so Windows on the old core is
+    # unchanged and picks TLS up automatically when its core updates.
+    # NOT backported: the AppImage service certificate (upstream threads
+    # service.certificate from the service ready line). GC Bridge ships
+    # no AppImage, so its channels keep the insecure fallback (null
+    # below) exactly as before; do not read control.crt for it, that
+    # certificate belongs to the installed service, not the AppImage's.
+    (fork / "lib/hiddifycore/core_interface/service_credentials.dart").write_text(
+        """import 'dart:convert';
+import 'dart:io';
+
+import 'package:grpc/grpc.dart';
+import 'package:hiddify/hiddifycore/core_interface/mtls_channel_cred.dart';
+import 'package:path/path.dart' as p;
+
+/// The credentials of a channel to the VPN service: its own certificate [certificatePem] and no
+/// other, so another program that took its port while it was down never gets the control secret or
+/// the profile (hiddify-core v2/hcore/adminbgservice/certificate.go). Null for a service of a version
+/// without one, which is replaced before the app connects.
+ChannelCredentials serviceCredentials(String? certificatePem) {
+  if (certificatePem == null) return const ChannelCredentials.insecure();
+  return ChannelCredentials.secure(
+    certificates: utf8.encode(certificatePem),
+    authority: '127.0.0.1',
+    // also asked where the system's TLS does not take a certificate for an address
+    onBadCertificate: (certificate, _) => isCertificate(certificate, certificatePem),
+  );
+}
+
+/// The certificate the installed service keeps in its [dataDirectory], where only an administrator
+/// can write; null when there is none.
+String? readServiceCertificate(String dataDirectory) {
+  final file = File(p.join(dataDirectory, 'control.crt'));
+  return file.existsSync() ? file.readAsStringSync() : null;
+}
+""",
+        encoding="utf-8",
+    )
+    # The pin helper service_credentials.dart imports (upstream main;
+    # reuses the snapshot's existing _pemBody/_pemToDer/_bytesEqual).
+    replace(
+        fork / "lib/hiddifycore/core_interface/mtls_channel_cred.dart",
+        "import 'package:grpc/grpc.dart';\n"
+        "\n"
+        "/// mTLS credentials for the local hiddify-core gRPC server.",
+        "import 'package:grpc/grpc.dart';\n"
+        "\n"
+        "/// Whether [certificate], which a server presented, is the one in [pem].\n"
+        "bool isCertificate(X509Certificate certificate, String pem) {\n"
+        "  if (MTLSChannelCredentials._bytesEqual(certificate.der, MTLSChannelCredentials._pemToDer(pem))) return true;\n"
+        "  // macOS sometimes encodes the presented certificate again, so its DER bytes differ\n"
+        "  final presented = MTLSChannelCredentials._pemBody(certificate.pem);\n"
+        "  return presented.isNotEmpty && presented == MTLSChannelCredentials._pemBody(pem);\n"
+        "}\n"
+        "\n"
+        "/// mTLS credentials for the local hiddify-core gRPC server.",
+    )
+    tun = fork / "lib/hiddifycore/core_interface/core_interface_desktop_tun.dart"
+    # Guarded, not replace(): the new text contains the old import.
+    if "service_credentials.dart" not in tun.read_text(encoding="utf-8"):
+        replace(
+            tun,
+            "import 'package:hiddify/hiddifycore/core_interface/core_interface_desktop.dart';",
+            "import 'package:hiddify/hiddifycore/core_interface/core_interface_desktop.dart';\n"
+            "import 'package:hiddify/hiddifycore/core_interface/service_credentials.dart';",
+        )
+    # Installed service: certificate from the service data dir.
+    replace(
+        tun,
+        "await _attachService(_servicePort, secret, options);",
+        "await _attachService(_servicePort, secret, readServiceCertificate(_dataDir), options);",
+    )
+    # AppImage service: no certificate threaded (see above), insecure
+    # fallback as before.
+    replace(
+        tun,
+        "await _attachService(service.port, service.secret, options);",
+        "await _attachService(service.port, service.secret, null, options);",
+    )
+    replace(
+        tun,
+        "Future<void> _attachService(int port, String secret, SingboxConfigOption options) async {",
+        "Future<void> _attachService(int port, String secret, String? certificate, SingboxConfigOption options) async {",
+    )
+    replace(
+        tun,
+        """    _serviceChannel = ClientChannel(
+      '127.0.0.1',
+      port: port,
+      options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
+    );""",
+        """    _serviceChannel = ClientChannel(
+      '127.0.0.1',
+      port: port,
+      options: ChannelOptions(credentials: serviceCredentials(certificate)),
+    );""",
+    )
+    # Kill-switch/status/diagnostics probes: same certificate split.
+    replace(
+        tun,
+        """    final int port;
+    final String secret;
+    if (_isAppImage) {""",
+        """    final int port;
+    final String secret;
+    final String? certificate;
+    if (_isAppImage) {""",
+    )
+    # Guarded, not replace(): the new text starts with the old line.
+    if "certificate = null;" not in tun.read_text(encoding="utf-8"):
+        replace(
+            tun,
+            "      port = service.port;\n",
+            "      port = service.port;\n      certificate = null;\n",
+        )
+    replace(
+        tun,
+        "      port = _servicePort;\n    }",
+        "      port = _servicePort;\n      certificate = readServiceCertificate(_dataDir);\n    }",
+    )
+    replace(
+        tun,
+        """    final channel = ClientChannel(
+      '127.0.0.1',
+      port: port,
+      options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
+    );
+    try {
+      return await call(""",
+        """    final channel = ClientChannel(
+      '127.0.0.1',
+      port: port,
+      options: ChannelOptions(credentials: serviceCredentials(certificate)),
+    );
+    try {
+      return await call(""",
+    )
+    # The only insecure service channel left must be the AppImage start
+    # channel (service.port); anything else means a channel was missed.
+    tun_text = tun.read_text(encoding="utf-8")
+    if tun_text.count("ChannelCredentials.insecure()") != 1 or "port: service.port," not in tun_text:
+        fail("unexpected insecure service channel remains in core_interface_desktop_tun.dart")
+
+    # 4o. Wide-layout lockdown (2026-12-26): Home/Settings only at every
+    # width, matching mobile. With showProfilesAction forced false (4f)
+    # the rail still showed Connections/Logs/About on Linux/Windows.
+    # Removing those branches is safe: Logs/About stay reachable on
+    # mobile as Settings subroutes (their Settings tiles are already
+    # mobile-only, so namedLocation('logs'/'about') is never evaluated
+    # on wide layouts), Connections stays a mobile Home subroute (its
+    # only button is mobile-gated, and GC Home replaces that page
+    # anyway), and no other code navigates to the three names. Branch
+    # indices then agree everywhere: getNameOfBranch/getIndexOfBranch,
+    # the rail destinations and the shell branches are all
+    # [home, settings], so resizing across the breakpoint no longer
+    # changes the branch count either.
+    router = fork / "lib/core/router/go_router/routing_config_notifier.dart"
+    replace(
+        router,
+        """String getNameOfBranch(bool isMobileBreakpoint, bool showProfilesAction, int index) => isMobileBreakpoint
+    ? ['home', 'settings'][index]
+    : ['home', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'][index];
+
+int getIndexOfBranch(bool isMobileBreakpoint, bool showProfilesAction, String name) => isMobileBreakpoint
+    ? ['home', 'settings'].indexOf(name)
+    : ['home', if (showProfilesAction) 'profiles', 'connections', 'settings', 'logs', 'about'].indexOf(name);""",
+        """// GC Bridge: Home/Settings branches only, at every width.
+String getNameOfBranch(bool isMobileBreakpoint, bool showProfilesAction, int index) =>
+    ['home', 'settings'][index];
+
+int getIndexOfBranch(bool isMobileBreakpoint, bool showProfilesAction, String name) =>
+    ['home', 'settings'].indexOf(name);""",
+    )
+    for branch in (
+        """            if (!isMobileBreakpoint)
+              StatefulShellBranch(
+                routes: <GoRoute>[
+                  GoRoute(
+                    name: 'connections',
+                    path: '/connections',
+                    builder: (_, _) =>
+                        FocusScope(node: branchesScope['connections'], child: const ConnectionsPage()),
+                  ),
+                ],
+              ),
+""",
+        """            if (!isMobileBreakpoint) ...[
+              StatefulShellBranch(
+                routes: <GoRoute>[
+                  GoRoute(
+                    name: 'logs',
+                    path: '/logs',
+                    builder: (_, _) => FocusScope(node: branchesScope['logs'], child: const LogsPage()),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                routes: <GoRoute>[
+                  GoRoute(
+                    name: 'about',
+                    path: '/about',
+                    builder: (_, _) => FocusScope(node: branchesScope['about'], child: const AboutPage()),
+                  ),
+                ],
+              ),
+            ],
+""",
+    ):
+        text = router.read_text(encoding="utf-8")
+        if branch in text:
+            router.write_text(text.replace(branch, "", 1), encoding="utf-8")
+        elif "path: '/connections'" in text or "path: '/logs'" in text or "path: '/about'" in text:
+            fail("wide-layout branch anchor not found in routing_config_notifier.dart")
+    adaptive = fork / "lib/core/router/adaptive_layout/my_adaptive_layout.dart"
+    for action in (
+        "    if (!isMobileBreakpoint) ShellRouteAction(Icons.swap_vert_rounded, t.pages.connections.title),\n",
+        "    if (!isMobileBreakpoint) ShellRouteAction(Icons.description_rounded, t.pages.logs.title),\n",
+        "    if (!isMobileBreakpoint) ShellRouteAction(Icons.info_rounded, t.pages.about.title),\n",
+    ):
+        text = adaptive.read_text(encoding="utf-8")
+        if action in text:
+            adaptive.write_text(text.replace(action, "", 1), encoding="utf-8")
+        elif action.split("ShellRouteAction")[1].split(",")[0] in text:
+            fail("wide-layout rail action anchor not found in my_adaptive_layout.dart")
+    # Defense in depth: the profile actions menu (share/edit/delete/
+    # unlock) must stay dead for every profile type, including a local
+    # or recovered one, even if some surface reaches it again. The tile
+    # already shows only the subscription-sync button (4f); this makes
+    # the menu itself render its button with no menu behind it.
+    replace(
+        fork / "lib/features/profile/widget/profile_tile.dart",
+        """  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = ref.watch(translationsProvider).requireValue;
+    final lock = ref.watch(profileLockProvider(profile)).value ?? ProfileLock.open;""",
+        """  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // GC Bridge: no share/edit/delete/unlock menu for any profile type.
+    return builder(context, () {}, child);
+    // ignore: dead_code
+    final t = ref.watch(translationsProvider).requireValue;
+    final lock = ref.watch(profileLockProvider(profile)).value ?? ProfileLock.open;""",
+    )
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)
@@ -1696,12 +2072,15 @@ supported_mime_type:
     # 6. Wire the gate into routing: first launch (intro not completed)
     #    shows activation instead of the upstream intro page.
     router = fork / "lib/core/router/go_router/routing_config_notifier.dart"
-    replace(
-        router,
-        "import 'package:hiddify/features/intro/widget/intro_page.dart';",
-        "import 'package:hiddify/features/activation/activation_gate.dart';\n"
-        "import 'package:hiddify/features/intro/widget/intro_page.dart';",
-    )
+    # Guarded, not replace(): the new text contains the old import, so
+    # replace() would duplicate the gate import on a re-run.
+    if "activation_gate.dart" not in router.read_text(encoding="utf-8"):
+        replace(
+            router,
+            "import 'package:hiddify/features/intro/widget/intro_page.dart';",
+            "import 'package:hiddify/features/activation/activation_gate.dart';\n"
+            "import 'package:hiddify/features/intro/widget/intro_page.dart';",
+        )
     replace(
         router,
         "GoRoute(name: 'intro', path: '/intro', builder: (_, _) => const IntroPage()),",

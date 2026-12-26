@@ -1,0 +1,164 @@
+name: Build GC Bridge Linux
+
+# Builds the GC Bridge Linux .deb (amd64, for Linux Mint / Ubuntu / Debian):
+#   1. checks out this repo (patch + backend + assets)
+#   2. checks out pinned upstream hiddify/hiddify-app into fork/
+#   3. applies scripts/apply_gc_vpn_patch.py (rebrand + activation + Linux)
+#   4. downloads the Linux core (hiddify-lib-linux-amd64.tar.gz)
+#   5. packages a .deb with fastforge (same recipe as upstream's
+#      `make linux-deb-release`, plus the GC_ACTIVATE_URL define)
+#
+# ubuntu-22.04 on purpose: its older glibc baseline runs on Mint 22 /
+# Ubuntu 24.04 and newer. TUN mode asks for the administrator password
+# once through pkexec (declared in the .deb Depends).
+
+on:
+  workflow_dispatch:
+    inputs:
+      activate_url:
+        description: "Activation backend URL baked into the app"
+        required: true
+        default: "https://activate.gcworld.me"
+      version:
+        description: "GC Bridge version (name+code, e.g. 1.0.8+9)"
+        required: true
+        default: "1.0.8+9"
+
+env:
+  UPSTREAM_REPO: hiddify/hiddify-app
+  # Pinned upstream commit verified 2026-12-20 (v6.1.0+60100, GPL-3.0).
+  UPSTREAM_REF: 397221b5ced7571f168b0337a879d485fcc1009b
+  FLUTTER_VERSION: 3.50.3
+  ACTIVATE_URL: ${{ inputs.activate_url || 'https://activate.gcworld.me' }}
+  GC_VERSION: ${{ inputs.version || '1.0.8+9' }}
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      # Fail in seconds, not after a 10-minute build: the version must
+      # carry its +build number (same guard as the patch script).
+      - name: Check version format
+        run: |
+          if ! echo "$GC_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$'; then
+            echo "version must look like 1.0.8+9 (with +build number), got: $GC_VERSION"
+            exit 1
+          fi
+          echo "version: $GC_VERSION"
+
+      - name: Check out GC Bridge repo
+        uses: actions/checkout@v4
+
+      - name: Check out pinned upstream Hiddify
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ env.UPSTREAM_REF }}
+          path: fork
+          submodules: false
+
+      - name: Fetch Hiddify core over HTTPS
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git -C fork submodule update --init --recursive
+
+      - name: Apply GC Bridge patch
+        run: python3 scripts/apply_gc_vpn_patch.py fork --version "$GC_VERSION"
+
+      # The build-time subset of upstream linux_deps.list (the full list
+      # also carries AppImage/rpm tools this .deb build does not need).
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            curl git unzip xz-utils zip libglu1-mesa \
+            clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev \
+            libayatana-appindicator3-dev libx11-dev \
+            libcurl4-openssl-dev libglib2.0-dev file appstream
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Prepare (pub get, codegen, Linux core libs)
+        working-directory: fork
+        run: |
+          flutter pub get
+          dart run slang
+          dart run build_runner build
+          CORE_VERSION=$(sed -n 's/^core.version=//p' dependencies.properties | tr -d '\r')
+          echo "core version: $CORE_VERSION"
+          mkdir -p hiddify-core/bin
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://github.com/hiddify/hiddify-core/releases/download/v$CORE_VERSION/hiddify-lib-linux-amd64.tar.gz" \
+            | tar xz -C hiddify-core/bin/
+          ls -R hiddify-core/bin/
+          test -f hiddify-core/bin/HiddifyCli
+          test -f hiddify-core/bin/lib/hiddify-core.so
+
+      # fastforge is activated globally, exactly as upstream's Makefile
+      # linux-install-deps does (it is not a pubspec dependency).
+      - name: Build and package .deb
+        working-directory: fork
+        run: |
+          dart pub global activate fastforge
+          export PATH="$HOME/.pub-cache/bin:$PATH"
+          fastforge package \
+            --platform linux \
+            --targets deb \
+            --skip-clean \
+            --build-target=lib/main_prod.dart \
+            --build-dart-define=GC_ACTIVATE_URL="$ACTIVATE_URL"
+          ls -R dist
+
+      - name: Rename and sanity-check the .deb
+        run: |
+          VERSION_NAME="${GC_VERSION%%+*}"
+          mkdir -p dist
+          DEB=$(ls fork/dist/*/*.deb)
+          echo "fastforge output: $DEB"
+          cp "$DEB" "dist/GC-Bridge-Linux-$VERSION_NAME-amd64.deb"
+          OUT="dist/GC-Bridge-Linux-$VERSION_NAME-amd64.deb"
+          ls -lh "$OUT"
+          sha256sum "$OUT"
+          dpkg-deb --info "$OUT"
+          echo "--- contents ---"
+          dpkg-deb --contents "$OUT" | tee /tmp/deb-contents.txt
+          grep -E 'opt/gc-bridge/gc-bridge$' /tmp/deb-contents.txt
+          grep -E 'usr/bin/gc-bridge' /tmp/deb-contents.txt
+          grep -E 'usr/share/applications/gc-bridge\.desktop$' /tmp/deb-contents.txt
+          grep -E 'usr/share/icons/hicolor/.*/apps/gc-bridge\.png$' /tmp/deb-contents.txt
+          grep -E 'HiddifyCli$' /tmp/deb-contents.txt
+          echo "--- control checks ---"
+          test "$(dpkg-deb -f "$OUT" Package)" = "gc-bridge"
+          test "$(dpkg-deb -f "$OUT" Architecture)" = "amd64"
+          DEPENDS=$(dpkg-deb -f "$OUT" Depends)
+          echo "Depends: $DEPENDS"
+          echo "$DEPENDS" | grep -q 'pkexec'
+          echo "$DEPENDS" | grep -q 'libgtk-3'
+          echo "$DEPENDS" | grep -q 'libayatana-appindicator3-1'
+          echo "--- desktop entry checks ---"
+          rm -rf /tmp/deb-extract && mkdir -p /tmp/deb-extract
+          dpkg-deb -x "$OUT" /tmp/deb-extract
+          DESKTOP=/tmp/deb-extract/usr/share/applications/gc-bridge.desktop
+          cat "$DESKTOP"
+          grep -q '^Name=GC Bridge' "$DESKTOP"
+          grep -q '^Icon=gc-bridge' "$DESKTOP"
+          grep -q '^StartupWMClass=me.gcworld.gcbridge' "$DESKTOP"
+          if grep -Eq '^Name=Hiddify|scheme-handler/(hiddify|v2ray|clash)' "$DESKTOP"; then
+            echo "desktop entry still carries upstream name/scheme handler"
+            exit 1
+          fi
+          echo "sanity checks passed"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gc-bridge-linux-${{ env.GC_VERSION }}
+          path: dist/GC-Bridge-Linux-*.deb
+          if-no-files-found: error
+          retention-days: 30

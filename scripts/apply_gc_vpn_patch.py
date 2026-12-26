@@ -1490,12 +1490,40 @@ COMPONENT Runtime OPTIONAL RENAME GCBridgeCore.exe)""",
          "icon: assets/images/gc-logo.png"),
         ("startup_wm_class: app.hiddify.com",
          "startup_wm_class: me.gcworld.gcbridge"),
+        # Do not rely on fastforge for the /usr/bin symlink: upstream's
+        # comment claimed fastforge adds its own symlink lines to postinst,
+        # but the .deb built in CI (run #2, 2026-12-26) had no usr/bin entry
+        # in its contents, so whether the link appears depends on the
+        # fastforge version activated that day. Create/remove it ourselves
+        # below (ln -sf / rm -f are idempotent if fastforge also does it).
         ("# fastforge puts its own /usr/bin/hiddify symlink lines before these, outside any case.",
-         "# fastforge puts its own /usr/bin/gc-bridge symlink lines before these, outside any case."),
+         "# GC Bridge creates the /usr/bin/gc-bridge symlink itself in the\n"
+         "# postinstall script below; do not rely on fastforge adding one\n"
+         "# (the CI-built .deb had no usr/bin entry in its contents)."),
         # Per-user AppImage launchers would hide the system gc-bridge.desktop;
         # GC Bridge ships no AppImage, but keep the cleanup for the new name.
         ("for desktop in /home/*/.local/share/applications/hiddify.desktop /root/.local/share/applications/hiddify.desktop; do",
          "for desktop in /home/*/.local/share/applications/gc-bridge.desktop /root/.local/share/applications/gc-bridge.desktop; do"),
+        # /usr/bin/gc-bridge -> /opt/gc-bridge/gc-bridge on every configure
+        # (install, upgrade, reconfigure), so `gc-bridge` works from a
+        # terminal and the desktop entry's Exec resolves.
+        ("""    case "$1" in
+      configure)
+        for desktop in /home/*/.local/share/applications/gc-bridge.desktop""",
+         """    case "$1" in
+      configure)
+        ln -sf /opt/gc-bridge/gc-bridge /usr/bin/gc-bridge
+        for desktop in /home/*/.local/share/applications/gc-bridge.desktop"""),
+        # Remove the symlink on remove|purge only. On upgrade it stays:
+        # the target path is unchanged and the new postinst recreates it
+        # with ln -sf anyway, so there is no window without the link.
+        ("""    case "$1" in
+      remove|purge)
+        if command -v nft""",
+         """    case "$1" in
+      remove|purge)
+        rm -f /usr/bin/gc-bridge
+        if command -v nft"""),
         ("# removed only on purge. The app keeps it in ~/.local/share/app.hiddify.com, or in\n# ~/.local/share/hiddify when an older version made that one first (path_provider's fallback).",
          "# removed only on purge. The app keeps it in ~/.local/share/me.gcworld.gcbridge, or in\n# ~/.local/share/gc-bridge when path_provider's fallback made that one first."),
         ('rm -rf "$data_home/app.hiddify.com" "$data_home/hiddify"',

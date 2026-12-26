@@ -2,7 +2,10 @@
 
 Formerly GC VPN; renamed in v1.0.5 (2026-12-21). Internal IDs (applicationId, repo name, activation backend) are unchanged so updates install over the old app.
 
-Myat's Android VPN app for GC IT Solutions customers. Customers install one
+Myat's VPN app for GC IT Solutions customers (Android, Windows, and Linux
+`.deb` amd64 for Mint/Ubuntu/Debian since 2026-12-26; the Linux build is
+`GC-Bridge-Linux-<version>-amd64.deb`, package/binary `gc-bridge`, app id
+`me.gcworld.gcbridge`). Customers install one
 GC Bridge APK and enter a short activation code (e.g. `GC-7K4P-9X2M`), which
 fetches their Singapore VLESS+Reality or Outline (ss://) config from the
 activation backend. Entry is activation-code-only since 2026-12-20: direct

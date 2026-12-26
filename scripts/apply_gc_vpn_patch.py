@@ -1440,6 +1440,170 @@ COMPONENT Runtime OPTIONAL RENAME GCBridgeCore.exe)""",
         "path = p.join(directory, 'GCBridgeCore.exe');",
     )
 
+    # 4m. Linux desktop (.deb amd64 only, 2026-12-26; target Linux Mint
+    # Cinnamon / Ubuntu / Debian). Binary gc-bridge, package gc-bridge,
+    # GTK application id me.gcworld.gcbridge. A fresh Linux install has no
+    # upstream data to migrate, so a GC id is safe here (unlike the Android
+    # applicationId, which must never change): the id is what GNOME/Cinnamon
+    # match the window to the launcher by (g_set_prgname + StartupWMClass),
+    # and path_provider keeps app data in ~/.local/share/<id>, so the id,
+    # startup_wm_class and the purge cleanup below must all agree.
+    # NOT renamed, core-internal names the bundled core creates/looks up by
+    # exact name (same rule as HiddifyAdmin.exe on Windows): HiddifyCli and
+    # lib/hiddify-core.so (linux/CMakeLists.txt install rules +
+    # core_process.dart / core_interface_desktop_tun.dart launch them by
+    # that path), the hiddify-killswitch nftables table and
+    # /var/lib/hiddify-admin-bgservice (created by the elevated core
+    # service; the .deb postrm must keep cleaning exactly those), and the
+    # hiddify/clipboard + com.hiddify.app/hotkeys method channels (shared
+    # with Dart). Tray icons are the PNGs already replaced in 4j, the tray
+    # tooltip/menu use the renamed translations, and launch_at_startup
+    # writes its autostart entry from the running executable, so both
+    # follow the renamed binary with no extra patch.
+    linux_cmake = fork / "linux/CMakeLists.txt"
+    replace(linux_cmake, 'set(BINARY_NAME "hiddify")', 'set(BINARY_NAME "gc-bridge")')
+    replace(linux_cmake, 'set(APPLICATION_ID "app.hiddify.com")',
+            'set(APPLICATION_ID "me.gcworld.gcbridge")')
+    linux_app = fork / "linux/my_application.cc"
+    replace(linux_app, '#define ICON_NAME "hiddify"', '#define ICON_NAME "gc-bridge"')
+    replace(linux_app, 'gtk_header_bar_set_title(header_bar, "Hiddify");',
+            'gtk_header_bar_set_title(header_bar, "GC Bridge");')
+    replace(linux_app, 'gtk_window_set_title(window, "Hiddify");',
+            'gtk_window_set_title(window, "GC Bridge");')
+    replace(linux_app, "gtk_window_set_default_size(window, 1280, 720);",
+            "gtk_window_set_default_size(window, 1100, 760);")
+    # Launcher icon: the .deb config below points at the GC logo copied in
+    # 4e; also replace the upstream source icon in place, since pubspec
+    # bundles it as an asset and other packaging configs reference it.
+    shutil.copyfile(icon, fork / "assets/images/source/ic_launcher_border.png")
+
+    deb_cfg = fork / "linux/packaging/deb/make_config.yaml"
+    for old, new in (
+        ("display_name: Hiddify", "display_name: GC Bridge"),
+        ("package_name: hiddify", "package_name: gc-bridge"),
+        # No GC support mailbox exists (support is Telegram @Arcade2028),
+        # so the maintainer email is an obvious placeholder, never an
+        # invented real-looking address. Change it if a mailbox is made.
+        ("  name: hiddify\n  email: linux@hiddify.com",
+         "  name: GC IT Solutions\n  email: gc-bridge@localhost"),
+        ("icon: assets/images/source/ic_launcher_border.png",
+         "icon: assets/images/gc-logo.png"),
+        ("startup_wm_class: app.hiddify.com",
+         "startup_wm_class: me.gcworld.gcbridge"),
+        ("# fastforge puts its own /usr/bin/hiddify symlink lines before these, outside any case.",
+         "# fastforge puts its own /usr/bin/gc-bridge symlink lines before these, outside any case."),
+        # Per-user AppImage launchers would hide the system gc-bridge.desktop;
+        # GC Bridge ships no AppImage, but keep the cleanup for the new name.
+        ("for desktop in /home/*/.local/share/applications/hiddify.desktop /root/.local/share/applications/hiddify.desktop; do",
+         "for desktop in /home/*/.local/share/applications/gc-bridge.desktop /root/.local/share/applications/gc-bridge.desktop; do"),
+        ("# removed only on purge. The app keeps it in ~/.local/share/app.hiddify.com, or in\n# ~/.local/share/hiddify when an older version made that one first (path_provider's fallback).",
+         "# removed only on purge. The app keeps it in ~/.local/share/me.gcworld.gcbridge, or in\n# ~/.local/share/gc-bridge when path_provider's fallback made that one first."),
+        ('rm -rf "$data_home/app.hiddify.com" "$data_home/hiddify"',
+         'rm -rf "$data_home/me.gcworld.gcbridge" "$data_home/gc-bridge"'),
+        # Keywords: no upstream/protocol names a customer could search by.
+        ("""keywords:
+  - Hiddify
+  - Proxy
+  - VPN
+  - V2ray
+  - Nekoray
+  - Xray
+  - Psiphon
+  - OpenVPN""",
+         """keywords:
+  - GC Bridge
+  - VPN
+  - Proxy
+  - Singapore"""),
+        ("generic_name: Hiddify", "generic_name: VPN client"),
+        # No scheme handlers: activation-code-only lockdown means a
+        # hiddify://, v2ray:// or clash:// link must never open GC Bridge
+        # to add a profile. Without the MimeType registration app_links
+        # simply never delivers such links on Linux; the in-app deep-link
+        # add-profile path is already a no-op (4f), so nothing breaks.
+        ("""# app_links setup for Linux
+# https://github.com/llfbandit/app_links/blob/master/doc/README_linux.md
+supported_mime_type:
+  - x-scheme-handler/hiddify
+  - x-scheme-handler/v2ray
+  - x-scheme-handler/v2rayn
+  - x-scheme-handler/v2rayng
+  - x-scheme-handler/clash
+  - x-scheme-handler/clashmeta
+  - x-scheme-handler/sing-box""",
+         """# No supported_mime_type scheme handlers on purpose: GC Bridge is
+# activation-code-only, so hiddify:// / v2ray:// / clash:// links must
+# not open it to add a profile."""),
+        ("metainfo: linux/packaging/app.hiddify.com.appdata.xml",
+         "metainfo: linux/packaging/me.gcworld.gcbridge.appdata.xml"),
+    ):
+        replace(deb_cfg, old, new)
+    # Dependencies stay upstream's (pkexec | policykit-1 for the TUN
+    # password prompt, libgtk-3, libayatana-appindicator3-1 tray, GL libs):
+    # they are system packages, not branding.
+
+    # AppStream metainfo under the GC id; the upstream file goes so no
+    # hiddify.com link or Hiddify name ships in the .deb. GPL-3.0 kept.
+    (fork / "linux/packaging/app.hiddify.com.appdata.xml").unlink(missing_ok=True)
+    (fork / "linux/packaging/me.gcworld.gcbridge.appdata.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<!-- GC Bridge AppStream metadata (based on Hiddify, GPL-3.0) -->\n"
+        '<component type="desktop-application">\n'
+        "  <id>me.gcworld.gcbridge</id>\n"
+        "  <metadata_license>CC0-1.0</metadata_license>\n"
+        "  <project_license>GPL-3.0-only</project_license>\n"
+        "\n"
+        "  <name>GC Bridge</name>\n"
+        "  <summary>Singapore VPN client by GC IT Solutions</summary>\n"
+        "\n"
+        "  <developer_name>GC IT Solutions</developer_name>\n"
+        "  <update_contact>gc-bridge@localhost</update_contact>\n"
+        "\n"
+        "  <description>\n"
+        "    <p>\n"
+        "      GC Bridge is the Linux app for GC IT Solutions customers. "
+        "Enter the activation code you received and connect to the "
+        "Singapore server; no key or link handling is needed.\n"
+        "    </p>\n"
+        "    <p>\n"
+        "      GC Bridge is a modified version of Hiddify, licensed under "
+        "GPL-3.0. Support: Telegram @Arcade2028.\n"
+        "    </p>\n"
+        "  </description>\n"
+        "\n"
+        '  <launchable type="desktop-id">gc-bridge.desktop</launchable>\n'
+        "\n"
+        '  <icon type="stock">gc-bridge</icon>\n'
+        "\n"
+        "  <categories>\n"
+        "    <category>Network</category>\n"
+        "  </categories>\n"
+        "\n"
+        "  <keywords>\n"
+        "    <keyword>GC Bridge</keyword>\n"
+        "    <keyword>VPN</keyword>\n"
+        "    <keyword>Proxy</keyword>\n"
+        "    <keyword>Singapore</keyword>\n"
+        "  </keywords>\n"
+        "\n"
+        '  <url type="homepage">https://it.gcworld.me/gc-vpn</url>\n'
+        '  <url type="bugtracker">https://github.com/myatphonekhant472/GC-VPN/issues</url>\n'
+        '  <url type="help">https://t.me/Arcade2028</url>\n'
+        "\n"
+        "  <provides>\n"
+        "    <binary>gc-bridge</binary>\n"
+        "  </provides>\n"
+        "\n"
+        "  <custom>\n"
+        '    <value key="PackageName">gc-bridge</value>\n'
+        '    <value key="Priority">optional</value>\n'
+        '    <value key="Section">x11</value>\n'
+        '    <value key="Essential">false</value>\n'
+        "  </custom>\n"
+        "</component>\n",
+        encoding="utf-8",
+    )
+
     # 5. Activation feature source
     dest = fork / "lib/features/activation"
     dest.mkdir(parents=True, exist_ok=True)

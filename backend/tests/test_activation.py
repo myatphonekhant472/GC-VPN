@@ -1002,6 +1002,8 @@ class LatestVersionTest(unittest.TestCase):
         # URLs go through the dl.gcworld.me mirror, not GitHub directly
         self.assertEqual(data["android_url"], "https://dl.gcworld.me/android")
         self.assertEqual(data["windows_url"], "https://dl.gcworld.me/windows")
+        # No .deb asset in this release: Linux gets no URL, not a 404.
+        self.assertIsNone(data["linux_url"])
         g.latest_version(fetch=fetch, now=1000.0 + 60)
         self.assertEqual(len(calls), 1)  # cached within 10 minutes
         g.latest_version(fetch=fetch, now=1000.0 + 601)
@@ -1019,11 +1021,25 @@ class LatestVersionTest(unittest.TestCase):
         self.assertEqual(data["windows_url"],
                          "https://dl.gcworld.me/windows")
 
+    def test_linux_deb_asset_accepted(self):
+        rel = {"tag_name": "v1.0.8", "assets": [
+            {"name": "app-arm64-v8a-release.apk",
+             "browser_download_url": "https://example.invalid/app.apk"},
+            {"name": "GC-Bridge-Windows-Setup-1.0.8.exe",
+             "browser_download_url": "https://example.invalid/bridge.exe"},
+            {"name": "GC-Bridge-Linux-1.0.8-amd64.deb",
+             "browser_download_url": "https://example.invalid/bridge.deb"},
+        ]}
+        data = g.latest_version(fetch=lambda: rel, now=5000.0)
+        self.assertEqual(data["latest"], "1.0.8")
+        self.assertEqual(data["linux_url"], "https://dl.gcworld.me/linux")
+
     def test_fetch_failure_silent_then_stale_cache(self):
         def boom():
             raise OSError("down")
         data = g.latest_version(fetch=boom, now=2000.0)
         self.assertIsNone(data["latest"])
+        self.assertIsNone(data["linux_url"])
         g.latest_version(fetch=self._release, now=3000.0)
         stale = g.latest_version(fetch=boom, now=3000.0 + 7200)
         self.assertEqual(stale["latest"], "1.0.4")

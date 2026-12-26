@@ -1435,7 +1435,7 @@ def _fetch_latest_release():
 
 
 def latest_version(fetch=_fetch_latest_release, now=None):
-    """{latest, android_url, windows_url} for the app update check.
+    """{latest, android_url, windows_url, linux_url} for the app update check.
 
     Cached for 10 minutes; on fetch failure the stale cache is served, or
     latest=None (app stays silent) when nothing is cached yet.
@@ -1453,7 +1453,7 @@ def latest_version(fetch=_fetch_latest_release, now=None):
         # for many customers, so a direct GitHub link fails without a VPN.
         # Asset presence is still checked so a release missing a file
         # yields None instead of a mirror 404.
-        android_url = windows_url = None
+        android_url = windows_url = linux_url = None
         for asset in rel.get("assets", []):
             name = str(asset.get("name", ""))
             if name == "app-arm64-v8a-release.apk":
@@ -1462,14 +1462,18 @@ def latest_version(fetch=_fetch_latest_release, now=None):
                                       "GC-VPN-Windows-Setup-")) \
                         and name.endswith(".exe"):
                 windows_url = "https://dl.gcworld.me/windows"
+            elif name.startswith("GC-Bridge-Linux-") \
+                    and name.endswith(".deb"):
+                linux_url = "https://dl.gcworld.me/linux"
         data = {"latest": tag, "android_url": android_url,
-                "windows_url": windows_url}
+                "windows_url": windows_url, "linux_url": linux_url}
     except Exception as e:  # noqa: BLE001 - update check must never break
         print(f"version fetch failed: {type(e).__name__}", file=sys.stderr,
               flush=True)
         if _version_cache["data"]:
             return _version_cache["data"]
-        return {"latest": None, "android_url": None, "windows_url": None}
+        return {"latest": None, "android_url": None, "windows_url": None,
+                "linux_url": None}
     _version_cache.update(at=now, data=data)
     return data
 

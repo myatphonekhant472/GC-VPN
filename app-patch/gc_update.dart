@@ -62,8 +62,14 @@ Future<GcUpdateInfo?> _fetchLatest() async {
     final body = await resp.transform(utf8.decoder).join();
     final data = jsonDecode(body) as Map<String, dynamic>;
     final latest = data['latest'] as String?;
+    // Each platform gets its own asset; Linux must not fall through to
+    // the Android APK (it did before Linux support, 2026-12-26).
     final url =
-        (PlatformUtils.isWindows ? data['windows_url'] : data['android_url'])
+        (PlatformUtils.isWindows
+                ? data['windows_url']
+                : PlatformUtils.isLinux
+                ? data['linux_url']
+                : data['android_url'])
             as String?;
     if (latest == null || url == null) return null;
     return GcUpdateInfo(latest: latest, downloadUrl: url);
@@ -82,7 +88,9 @@ enum _UpdatePhase { idle, downloading, installing, needsPermission, failed }
 /// Download the update inside the app (with progress), then launch the
 /// platform installer. Android uses the upstream install_apk channel
 /// (FileProvider + unknown-sources permission flow); Windows runs the
-/// downloaded Setup EXE. Any failure offers the browser download page.
+/// downloaded Setup EXE; Linux opens the downloaded .deb with xdg-open
+/// so the system installer handles the password. Any failure offers
+/// the browser download page.
 class _UpdateDialog extends StatefulWidget {
   const _UpdateDialog({required this.info});
   final GcUpdateInfo info;
@@ -120,6 +128,8 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     await dir.create(recursive: true);
     final name = PlatformUtils.isWindows
         ? 'GC-Bridge-Windows-Setup-${widget.info.latest}.exe'
+        : PlatformUtils.isLinux
+        ? 'GC-Bridge-Linux-${widget.info.latest}-amd64.deb'
         : 'gc-bridge-${widget.info.latest}.apk';
     final file = File(p.join(dir.path, name));
     final client = _client = HttpClient()
@@ -157,6 +167,18 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     if (mounted) setState(() => _phase = _UpdatePhase.installing);
     if (PlatformUtils.isWindows) {
       await Process.start(file.path, const [], mode: ProcessStartMode.detached);
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    if (PlatformUtils.isLinux) {
+      // Hand the .deb to the system installer (Mint/Ubuntu software
+      // installer asks for the password itself); never install silently.
+      // xdg-open failing (no handler) falls to the failed phase, which
+      // offers the browser download page.
+      final result = await Process.run('xdg-open', [file.path]);
+      if (result.exitCode != 0) {
+        throw ProcessException('xdg-open', [file.path], 'exit ${result.exitCode}');
+      }
       if (mounted) Navigator.of(context).pop();
       return;
     }

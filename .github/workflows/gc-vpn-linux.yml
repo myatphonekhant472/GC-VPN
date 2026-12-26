@@ -129,7 +129,7 @@ jobs:
           echo "--- contents ---"
           dpkg-deb --contents "$OUT" | tee /tmp/deb-contents.txt
           grep -E 'opt/gc-bridge/gc-bridge$' /tmp/deb-contents.txt
-          grep -E 'usr/bin/gc-bridge' /tmp/deb-contents.txt
+          rm -rf /tmp/deb-control && mkdir -p /tmp/deb-control && dpkg-deb -e "$OUT" /tmp/deb-control && grep -F 'ln -sf /opt/gc-bridge/gc-bridge /usr/bin/gc-bridge' /tmp/deb-control/postinst && grep -F 'rm -f /usr/bin/gc-bridge' /tmp/deb-control/postrm
           grep -E 'usr/share/applications/gc-bridge\.desktop$' /tmp/deb-contents.txt
           grep -E 'usr/share/icons/hicolor/.*/apps/gc-bridge\.png$' /tmp/deb-contents.txt
           grep -E 'HiddifyCli$' /tmp/deb-contents.txt
